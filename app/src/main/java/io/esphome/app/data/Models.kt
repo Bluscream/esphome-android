@@ -40,6 +40,15 @@ sealed interface PendingCommand {
 
     data class Press(override val device: String, override val objectId: String, override val createdAt: Long) : PendingCommand
 
+    /** Any richer entity command (see ExtendedEntities.command): latest per entity and action wins in the queue. */
+    data class Generic(
+        override val device: String,
+        override val objectId: String,
+        val action: String,
+        val args: Map<String, String>,
+        override val createdAt: Long,
+    ) : PendingCommand
+
     data class SetLight(
         override val device: String,
         override val objectId: String,
@@ -59,6 +68,7 @@ object QueueLogic {
     fun enqueue(queue: List<PendingCommand>, cmd: PendingCommand): List<PendingCommand> = when (cmd) {
         is PendingCommand.Press -> queue + cmd
         is PendingCommand.SetSwitch -> queue.filterNot { it is PendingCommand.SetSwitch && it.same(cmd) } + cmd
+        is PendingCommand.Generic -> queue.filterNot { it is PendingCommand.Generic && it.same(cmd) && it.action == cmd.action } + cmd
         is PendingCommand.SetLight -> {
             val previous = queue.filterIsInstance<PendingCommand.SetLight>().firstOrNull { it.same(cmd) }
             val merged = if (previous == null) {

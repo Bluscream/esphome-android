@@ -110,6 +110,12 @@ class AlertEngine {
         is EntityState.Light -> if (state.on) ON else OFF
         is EntityState.Sensor -> if (state.missing || state.value.isNaN()) null else state.value.toString()
         is EntityState.Text -> if (state.missing) null else state.value
+        // The headline value of richer types: on/off where it has one, otherwise their main value.
+        is EntityState.Generic -> if (state.missing) {
+            null
+        } else {
+            state["on"]?.let { if (it == "true") ON else OFF } ?: state["value"] ?: state["state"] ?: state["position"] ?: state["mode"]
+        }
     }
 
     private companion object {

@@ -109,6 +109,7 @@ private fun BatteryButton() {
 private fun describe(cmd: PendingCommand): String = when (cmd) {
     is PendingCommand.SetSwitch -> if (cmd.on) "turn on" else "turn off"
     is PendingCommand.Press -> "press"
+    is PendingCommand.Generic -> (listOf(cmd.action.replace('_', ' ')) + cmd.args.map { "${it.key} ${it.value}" }).joinToString(" ")
     is PendingCommand.SetLight -> listOfNotNull(
         cmd.on?.let { if (it) "on" else "off" },
         cmd.brightness?.let { "${(it * PERCENT).toInt()}%" },

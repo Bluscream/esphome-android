@@ -22,6 +22,10 @@ object Commands {
     fun setSwitch(device: String, objectId: String, on: Boolean) =
         submit(PendingCommand.SetSwitch(device, objectId, on, System.currentTimeMillis()))
 
+    /** Any action of a richer entity type: set, turn_on, set_position, set_mode, lock, install, … */
+    fun action(device: String, objectId: String, action: String, args: Map<String, String> = emptyMap()) =
+        submit(PendingCommand.Generic(device, objectId, action, args, System.currentTimeMillis()))
+
     fun press(device: String, objectId: String) = submit(PendingCommand.Press(device, objectId, System.currentTimeMillis()))
 
     fun setLight(device: String, objectId: String, on: Boolean? = null, brightness: Float? = null, rgb: Rgb? = null, effect: String? = null) =
@@ -85,12 +89,17 @@ object Commands {
                 is PendingCommand.SetSwitch -> client.setSwitch(entity.key, cmd.on)
                 is PendingCommand.Press -> client.pressButton(entity.key)
                 is PendingCommand.SetLight -> client.setLight(entity.key, cmd.on, cmd.brightness, cmd.rgb, cmd.effect)
+                is PendingCommand.Generic -> client.command(entity, cmd.action, cmd.args)
             }
             Log.d(TAG, "sent $cmd")
             true
         } catch (e: IOException) {
             Log.w(TAG, "send failed, queueing $cmd", e)
             false
+        } catch (e: IllegalArgumentException) {
+            // Stale or impossible action for this entity type (e.g. firmware changed): drop it, never retry.
+            Log.w(TAG, "dropping $cmd: ${e.message}")
+            true
         } catch (e: IllegalStateException) {
             Log.w(TAG, "not connected, queueing $cmd", e)
             false

@@ -12,7 +12,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.Blinds
+import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.Sensors
@@ -180,6 +193,16 @@ private fun QuickAction(device: KnownDevice, e: EntityInfo, state: EntityState?)
         EntityKind.BUTTON -> if (!isDangerous(e)) {
             TextButton(onClick = { Commands.press(device.name, e.objectId) }) { Text("Press") }
         }
+        EntityKind.FAN, EntityKind.SIREN -> Switch(
+            checked = (state as? EntityState.Generic)?.get("on") == "true",
+            onCheckedChange = { Commands.action(device.name, e.objectId, if (it) "turn_on" else "turn_off") },
+        )
+        EntityKind.LOCK -> {
+            val locked = (state as? EntityState.Generic)?.get("state") == "locked"
+            TextButton(onClick = { Commands.action(device.name, e.objectId, if (locked) "unlock" else "lock") }) {
+                Text(if (locked) "Unlock" else "Lock")
+            }
+        }
         else -> Text(
             formatState(e, state),
             style = MaterialTheme.typography.bodyMedium,
@@ -196,6 +219,7 @@ internal fun formatState(e: EntityInfo, state: EntityState?): String = when (sta
     is EntityState.Binary -> if (state.missing) "—" else if (state.on) "On" else "Off"
     is EntityState.Switch -> if (state.on) "On" else "Off"
     is EntityState.Light -> if (state.on) "On · ${(state.brightness * PERCENT).toInt()}%" else "Off"
+    is EntityState.Generic -> formatGeneric(e, state)
     null -> "—"
 }
 
@@ -207,7 +231,20 @@ private fun iconFor(e: EntityInfo): ImageVector = when (e.kind) {
     EntityKind.BUTTON -> Icons.Filled.SmartButton
     EntityKind.BINARY_SENSOR -> Icons.Filled.RadioButtonChecked
     EntityKind.SENSOR -> Icons.Filled.Sensors
-    EntityKind.TEXT_SENSOR -> Icons.Filled.TextFields
+    EntityKind.TEXT_SENSOR, EntityKind.TEXT -> Icons.Filled.TextFields
+    EntityKind.NUMBER -> Icons.Filled.Tune
+    EntityKind.SELECT -> Icons.AutoMirrored.Filled.List
+    EntityKind.FAN -> Icons.Filled.Air
+    EntityKind.COVER -> Icons.Filled.Blinds
+    EntityKind.VALVE -> Icons.Filled.WaterDrop
+    EntityKind.CLIMATE -> Icons.Filled.Thermostat
+    EntityKind.LOCK -> Icons.Filled.Lock
+    EntityKind.SIREN -> Icons.Filled.Campaign
+    EntityKind.DATE -> Icons.Filled.CalendarToday
+    EntityKind.TIME -> Icons.Filled.Schedule
+    EntityKind.DATETIME -> Icons.Filled.Event
+    EntityKind.EVENT -> Icons.Filled.Bolt
+    EntityKind.UPDATE -> Icons.Filled.SystemUpdate
 }
 
 @Composable
@@ -215,10 +252,11 @@ private fun tintFor(state: EntityState?) = when {
     state is EntityState.Light && state.on -> MaterialTheme.colorScheme.primary
     state is EntityState.Switch && state.on -> MaterialTheme.colorScheme.primary
     state is EntityState.Binary && state.on -> MaterialTheme.colorScheme.primary
+    state is EntityState.Generic && (state["on"] == "true" || state["state"] == "locked") -> MaterialTheme.colorScheme.primary
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
-private val CONTROL_KINDS = setOf(EntityKind.SWITCH, EntityKind.LIGHT, EntityKind.BUTTON)
+private val CONTROL_KINDS = EntityKind.entries.toSet() - setOf(EntityKind.SENSOR, EntityKind.BINARY_SENSOR, EntityKind.TEXT_SENSOR, EntityKind.EVENT)
 private val DANGEROUS = listOf("restart", "shutdown", "factory_reset", "safe_mode")
 private const val HTTP_PORT = 80
 private const val PERCENT = 100

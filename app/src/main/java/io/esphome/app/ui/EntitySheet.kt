@@ -71,7 +71,8 @@ fun EntitySheet(device: KnownDevice, e: EntityInfo, online: Boolean, pending: Li
                 }
                 EntityKind.LIGHT -> LightPanel(device.name, e, state as? EntityState.Light)
                 EntityKind.BUTTON -> PressPanel(device, e, online)
-                else -> Unit
+                EntityKind.SENSOR, EntityKind.BINARY_SENSOR, EntityKind.TEXT_SENSOR -> Unit
+                else -> GenericPanel(device.name, e, state as? EntityState.Generic)
             }
             HorizontalDivider()
             AlertEditor(device, e)

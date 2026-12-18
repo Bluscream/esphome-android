@@ -106,6 +106,32 @@ class ProtoFields(bytes: ByteArray) {
     fun string(field: Int): String = lengths[field]?.lastOrNull()?.decodeToString() ?: ""
     fun strings(field: Int): List<String> = lengths[field]?.map { it.decodeToString() } ?: emptyList()
 
+    /** A repeated enum/varint field: packed (proto3 default) or, if sent unpacked, the last value. */
+    fun varintList(field: Int): List<Long> {
+        val packed = lengths[field]?.flatMap { decodePacked(it) }
+        if (!packed.isNullOrEmpty()) return packed
+        return varints[field]?.let { listOf(it) } ?: emptyList()
+    }
+
+    private fun decodePacked(bytes: ByteArray): List<Long> {
+        val out = mutableListOf<Long>()
+        var pos = 0
+        while (pos < bytes.size) {
+            var result = 0L
+            var shift = 0
+            while (true) {
+                if (pos >= bytes.size) throw ProtocolException("truncated packed varint")
+                val b = bytes[pos++].toInt() and 0xFF
+                result = result or ((b and 0x7F).toLong() shl shift)
+                if (b and 0x80 == 0) break
+                shift += 7
+                if (shift > 63) throw ProtocolException("packed varint too long")
+            }
+            out += result
+        }
+        return out
+    }
+
     private fun skip(pos: Int, count: Int, size: Int): Int {
         // `pos + count` would overflow for a huge declared length and slip past the check.
         if (count < 0 || count > size - pos) throw ProtocolException("truncated field")

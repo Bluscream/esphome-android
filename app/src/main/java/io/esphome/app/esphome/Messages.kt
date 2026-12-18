@@ -34,7 +34,10 @@ object MsgType {
     const val BUTTON_COMMAND = 62
 }
 
-enum class EntityKind { BINARY_SENSOR, SWITCH, LIGHT, SENSOR, BUTTON, TEXT_SENSOR }
+enum class EntityKind {
+    BINARY_SENSOR, SWITCH, LIGHT, SENSOR, BUTTON, TEXT_SENSOR,
+    NUMBER, SELECT, TEXT, FAN, COVER, VALVE, CLIMATE, LOCK, SIREN, DATE, TIME, DATETIME, EVENT, UPDATE,
+}
 
 /** One entity announced by the device during ListEntities. `key` addresses it in states and commands. */
 data class EntityInfo(
@@ -46,12 +49,29 @@ data class EntityInfo(
     val unit: String = "",
     val decimals: Int = 0,
     val effects: List<String> = emptyList(),
+    /** Select options, fan presets, siren tones, event types, climate presets. */
+    val options: List<String> = emptyList(),
+    /** Climate modes (names), cover/valve/fan/lock capabilities etc. */
+    val modes: List<String> = emptyList(),
+    val min: Float = 0f,
+    val max: Float = 0f,
+    val step: Float = 0f,
+    /** Capability flags: position, tilt, stop, toggle, oscillation, direction, speed, open, code, password, slider, box. */
+    val features: Set<String> = emptySet(),
 )
 
 sealed interface EntityState {
     val key: Int
 
     data class Binary(override val key: Int, val on: Boolean, val missing: Boolean) : EntityState
+
+    /**
+     * State of the richer entity types (number, select, text, fan, cover, valve, climate, lock, siren, date, time,
+     * datetime, event, update) as named string values; see [ExtendedEntities] for the names per kind.
+     */
+    data class Generic(override val key: Int, val missing: Boolean, val values: Map<String, String>) : EntityState {
+        operator fun get(name: String): String? = values[name]
+    }
     data class Switch(override val key: Int, val on: Boolean) : EntityState
     data class Sensor(override val key: Int, val value: Float, val missing: Boolean) : EntityState
     data class Text(override val key: Int, val value: String, val missing: Boolean) : EntityState
@@ -146,7 +166,7 @@ object Messages {
                 .copy(unit = f.string(6), decimals = f.uint(7).toInt().coerceIn(0, MAX_DECIMALS))
             MsgType.LIST_BUTTON -> base(EntityKind.BUTTON, 7)
             MsgType.LIST_TEXT_SENSOR -> base(EntityKind.TEXT_SENSOR, 7)
-            else -> null
+            else -> ExtendedEntities.entity(type, f)?.let { (kind, categoryField, extend) -> extend(base(kind, categoryField)) }
         }
     }
 
@@ -168,7 +188,7 @@ object Messages {
                 blue = f.float(6),
                 effect = f.string(9),
             )
-            else -> null
+            else -> ExtendedEntities.state(type, key, f)
         }
     }
 

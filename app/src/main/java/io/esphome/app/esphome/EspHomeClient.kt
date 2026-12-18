@@ -115,6 +115,13 @@ class EspHomeClient(
 
     fun setSwitch(key: Int, on: Boolean) = send(MsgType.SWITCH_COMMAND, Messages.switchCommand(key, on))
 
+    /** Sends an action of a richer entity type; throws IllegalArgumentException if it does not apply to [entity]. */
+    fun command(entity: EntityInfo, action: String, args: Map<String, String>) {
+        val (type, payload) = ExtendedEntities.command(entity.kind, entity.key, action, args)
+            ?: throw IllegalArgumentException("'$action' does not apply to ${entity.kind}")
+        send(type, payload)
+    }
+
     fun pressButton(key: Int) = send(MsgType.BUTTON_COMMAND, Messages.buttonCommand(key))
 
     fun setLight(key: Int, on: Boolean? = null, brightness: Float? = null, rgb: Rgb? = null, effect: String? = null) =

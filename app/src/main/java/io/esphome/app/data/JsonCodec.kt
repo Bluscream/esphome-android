@@ -73,6 +73,9 @@ object JsonCodec {
         .put("key", e.key).put("kind", e.kind.name).put("objectId", e.objectId).put("name", e.name)
         .put("diagnostic", e.diagnostic).put("unit", e.unit).put("decimals", e.decimals)
         .put("effects", JSONArray(e.effects))
+        .put("options", JSONArray(e.options)).put("modes", JSONArray(e.modes))
+        .put("min", number(e.min)).put("max", number(e.max)).put("step", number(e.step))
+        .put("features", JSONArray(e.features.sorted()))
 
     private fun entity(o: JSONObject) = EntityInfo(
         key = o.getInt("key"),
@@ -82,8 +85,16 @@ object JsonCodec {
         diagnostic = o.optBoolean("diagnostic"),
         unit = o.optString("unit"),
         decimals = o.optInt("decimals"),
-        effects = o.optJSONArray("effects")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+        effects = o.optJSONArray("effects").strings(),
+        options = o.optJSONArray("options").strings(),
+        modes = o.optJSONArray("modes").strings(),
+        min = o.optDouble("min", 0.0).toFloat(),
+        max = o.optDouble("max", 0.0).toFloat(),
+        step = o.optDouble("step", 0.0).toFloat(),
+        features = o.optJSONArray("features").strings().toSet(),
     )
+
+    private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
 
     private fun state(s: EntityState): JSONObject = JSONObject().put("key", s.key).also { o ->
         when (s) {
@@ -94,6 +105,7 @@ object JsonCodec {
             is EntityState.Light -> o.put("t", "light").put("on", s.on).put("brightness", number(s.brightness))
                 .put("red", number(s.red)).put("green", number(s.green)).put("blue", number(s.blue))
                 .put("effect", s.effect)
+            is EntityState.Generic -> o.put("t", "generic").put("missing", s.missing).put("values", JSONObject(s.values))
         }
     }
 
@@ -113,6 +125,7 @@ object JsonCodec {
                 blue = o.optDouble("blue", 1.0).toFloat(),
                 effect = o.optString("effect"),
             )
+            "generic" -> EntityState.Generic(key, o.optBoolean("missing"), o.optJSONObject("values").toStringMap())
             else -> throw org.json.JSONException("unknown state type")
         }
     }
@@ -131,6 +144,7 @@ object JsonCodec {
                 c.rgb?.let { put("rgb", JSONArray(listOf(it.red.toDouble(), it.green.toDouble(), it.blue.toDouble()))) }
                 c.effect?.let { put("effect", it) }
             }
+            is PendingCommand.Generic -> o.put("t", "generic").put("action", c.action).put("args", JSONObject(c.args))
         }
     }
 
@@ -150,9 +164,13 @@ object JsonCodec {
                 effect = if (o.has("effect")) o.getString("effect") else null,
                 createdAt = created,
             )
+            "generic" -> PendingCommand.Generic(device, objectId, o.getString("action"), o.optJSONObject("args").toStringMap(), created)
             else -> throw org.json.JSONException("unknown command type")
         }
     }
+
+    private fun JSONObject?.toStringMap(): Map<String, String> =
+        if (this == null) emptyMap() else keys().asSequence().associateWith { optString(it) }
 
     private fun array(json: String): List<JSONObject> =
         runCatchingJson { JSONArray(json) }?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList()
