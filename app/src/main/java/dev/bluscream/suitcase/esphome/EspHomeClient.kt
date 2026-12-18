@@ -23,6 +23,8 @@ class EspHomeClient(
     private val psk: ByteArray,
     private val clientInfo: String,
     private val port: Int = DEFAULT_PORT,
+    /** Optional diagnostics sink (logcat on Android); never receives key material. */
+    private val log: ((String) -> Unit)? = null,
 ) {
     private val _device = MutableStateFlow<DeviceInfo?>(null)
     private val _entities = MutableStateFlow<Map<Int, EntityInfo>>(emptyMap())
@@ -113,6 +115,7 @@ class EspHomeClient(
 
     private fun send(type: Int, data: ByteArray) {
         val t = transport ?: throw IllegalStateException("not connected")
+        log?.invoke("send type $type (${data.size} bytes)")
         t.send(type, data)
     }
 
@@ -144,7 +147,12 @@ class EspHomeClient(
             _entities.update { it + (entity.key to entity) }
             return
         }
-        val state = Messages.state(type, data) ?: return
+        val state = Messages.state(type, data)
+        if (state == null) {
+            log?.invoke("ignored message type $type (${data.size} bytes)")
+            return
+        }
+        log?.invoke("state ${_entities.value[state.key]?.objectId ?: state.key}: $state")
         _states.update { it + (state.key to state) }
     }
 

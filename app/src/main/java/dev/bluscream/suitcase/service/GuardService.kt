@@ -7,12 +7,14 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import dev.bluscream.suitcase.discovery.DeviceFinder
 import dev.bluscream.suitcase.discovery.Found
 import dev.bluscream.suitcase.esphome.EspHomeClient
 import dev.bluscream.suitcase.esphome.InvalidKeyException
 import dev.bluscream.suitcase.esphome.NoiseInitiator
 import dev.bluscream.suitcase.esphome.ProtocolException
+import dev.bluscream.suitcase.hotspot.BatteryExemptions
 import dev.bluscream.suitcase.hotspot.Hotspot
 import dev.bluscream.suitcase.hotspot.LocalNet
 import dev.bluscream.suitcase.hotspot.ShizukuShell
@@ -66,7 +68,10 @@ class GuardService : Service() {
         wakeLock = wakeLock ?: getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "suitcase:guard")
             .apply { acquire() }
-        if (job == null) job = scope.launch { settings.config.distinctUntilChanged().collectLatest { supervise(it) } }
+        if (job == null) {
+            scope.launch(Dispatchers.IO) { BatteryExemptions.apply(packageName) }
+            job = scope.launch { settings.config.distinctUntilChanged().collectLatest { supervise(it) } }
+        }
         return START_STICKY
     }
 
@@ -98,24 +103,44 @@ class GuardService : Service() {
     private suspend fun keepHotspot(config: Config) {
         val espNames = HashMap<String, String?>()
         var wasUp: Boolean? = null
+        var downChecks = 0
         while (true) {
-            val shizuku = ShizukuShell.status()
-            val up = hotspot.current()
-            GuardState.update { it.copy(hotspot = up, station = hotspot.station(), shizuku = shizuku) }
-            val clients = if (up != null) listClients(up, espNames) else emptyList()
-            GuardState.update { it.copy(clients = clients) }
-            if (up != null) {
-                if (wasUp == false) notifier.clearHotspotDown()
-            } else {
-                if (wasUp == true) notifier.hotspotDown(if (config.keepHotspot) "Restarting it" else "Turn it back on")
-                if (config.keepHotspot && shizuku == ShizukuStatus.READY) {
-                    val r = hotspot.start(config.ssid, config.password)
-                    if (!r.ok) GuardState.update { s -> s.copy(message = "Hotspot: ${r.message}") }
+            try {
+                val up = checkHotspot(espNames)
+                if (up) {
+                    downChecks = 0
+                    if (wasUp == false) notifier.clearHotspotDown()
+                } else {
+                    downChecks++
+                    if (wasUp == true) notifier.hotspotDown(if (config.keepHotspot) "Restarting it" else "Turn it back on")
+                    // Two misses in a row: right after a (re)start the Wi-Fi tracker is still empty and one
+                    // check can misread; restarting tethering then would kick the ESP off a working hotspot.
+                    if (config.keepHotspot && downChecks >= 2 && ShizukuShell.status() == ShizukuStatus.READY) {
+                        Log.i(TAG, "hotspot down, starting it")
+                        val r = hotspot.start(config.ssid, config.password)
+                        Log.i(TAG, "hotspot start: ${r.message}")
+                        if (!r.ok) GuardState.update { s -> s.copy(message = "Hotspot: ${r.message}") }
+                    }
                 }
+                wasUp = up
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                // One bad round (a Shizuku hiccup, a system API change) must not take the guard down.
+                Log.w(TAG, "hotspot check failed", e)
             }
-            wasUp = up != null
             delay(HOTSPOT_CHECK_MS)
         }
+    }
+
+    /** Refreshes hotspot, Wi-Fi and client state; returns whether the hotspot is up. */
+    private suspend fun checkHotspot(espNames: MutableMap<String, String?>): Boolean {
+        val shizuku = ShizukuShell.status()
+        val up = hotspot.current()
+        GuardState.update { it.copy(hotspot = up, station = hotspot.station(), shizuku = shizuku) }
+        val clients = if (up != null) listClients(up, espNames) else emptyList()
+        GuardState.update { it.copy(clients = clients) }
+        return up != null
     }
 
     private suspend fun connectLoop(config: Config) {
@@ -157,7 +182,9 @@ class GuardService : Service() {
     /** Runs one session; returns the error that ended it, or null for a clean disconnect. */
     private suspend fun session(config: Config, psk: ByteArray, found: Found, watcher: AlarmWatcher, onReady: () -> Unit): Exception? {
         val host = found.host
-        val client = EspHomeClient(host, psk, "Suitcase Guard (${android.os.Build.MODEL})", found.port)
+        val client = EspHomeClient(host, psk, "Suitcase Guard (${android.os.Build.MODEL})", found.port) { msg ->
+            android.util.Log.d("SuitcaseApi", msg)
+        }
         GuardState.client = client
         watcher.reset()
         return try {
@@ -195,6 +222,7 @@ class GuardService : Service() {
     }
 
     companion object {
+        private const val TAG = "SuitcaseGuard"
         private const val ACTION_STOP = "dev.bluscream.suitcase.STOP"
         private const val HOTSPOT_CHECK_MS = 10_000L
         private const val SEARCH_RETRY_MS = 10_000L

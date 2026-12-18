@@ -1,6 +1,7 @@
 package dev.bluscream.suitcase.ui
 
 import android.content.Intent
+import android.util.Log
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,14 +37,20 @@ import kotlinx.coroutines.launch
 /** Sends a command off the main thread; failures surface as the next state update (or a disconnect). */
 @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
 private fun command(block: (dev.bluscream.suitcase.esphome.EspHomeClient) -> Unit) {
-    val client = GuardState.client ?: return
+    val client = GuardState.client
+    if (client == null) {
+        Log.w(TAG, "command dropped: not connected")
+        return
+    }
     GlobalScope.launch(Dispatchers.IO) {
         try {
             block(client)
-        } catch (_: java.io.IOException) {
+            Log.d(TAG, "command sent")
+        } catch (e: java.io.IOException) {
             // The session's read loop sees the same broken socket and reports the disconnect.
-        } catch (_: IllegalStateException) {
-            // Disconnected between the tap and the send.
+            Log.w(TAG, "command failed", e)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "command failed: disconnected", e)
         }
     }
 }
@@ -106,6 +113,7 @@ private fun webUrl(status: Status): String? {
     return if (port == HTTP_PORT) "http://$host/" else "http://$host:$port/"
 }
 
+private const val TAG = "SuitcaseUi"
 private const val HTTP_PORT = 80
 private val BRIGHTNESS = listOf(0.1f, 0.25f, 0.5f, 1f)
 private const val PERCENT = 100
@@ -150,7 +158,7 @@ private fun LightControls(name: String, key: Int, state: EntityState.Light?, eff
     if (effects.isNotEmpty()) {
         Text("Effects", style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            (listOf(NO_EFFECT) + effects).forEach { fx ->
+            (listOf(NO_EFFECT) + effects).distinct().forEach { fx ->
                 val active = (state?.effect ?: "").ifBlank { NO_EFFECT } == fx
                 FilterChip(
                     selected = active,
