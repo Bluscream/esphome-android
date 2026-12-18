@@ -141,7 +141,9 @@ object Messages {
             MsgType.LIST_BINARY_SENSOR -> base(EntityKind.BINARY_SENSOR, 9)
             MsgType.LIST_SWITCH -> base(EntityKind.SWITCH, 8)
             MsgType.LIST_LIGHT -> base(EntityKind.LIGHT, 15).copy(effects = f.strings(11))
-            MsgType.LIST_SENSOR -> base(EntityKind.SENSOR, 13).copy(unit = f.string(6), decimals = f.uint(7).toInt())
+            MsgType.LIST_SENSOR -> base(EntityKind.SENSOR, 13)
+                // accuracy_decimals is a signed int32; a negative or absurd value would break number formatting.
+                .copy(unit = f.string(6), decimals = f.uint(7).toInt().coerceIn(0, MAX_DECIMALS))
             MsgType.LIST_BUTTON -> base(EntityKind.BUTTON, 7)
             MsgType.LIST_TEXT_SENSOR -> base(EntityKind.TEXT_SENSOR, 7)
             else -> null
@@ -183,4 +185,5 @@ object Messages {
     }
 
     private const val API_MINOR = 14L
+    private const val MAX_DECIMALS = 6
 }

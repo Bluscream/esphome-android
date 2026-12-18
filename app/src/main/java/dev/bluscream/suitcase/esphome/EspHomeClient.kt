@@ -1,9 +1,13 @@
 package dev.bluscream.suitcase.esphome
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +31,11 @@ class EspHomeClient(
     private val log: ((String) -> Unit)? = null,
     /** Receives the device's own log lines (level, text) when set; subscribes at INFO. */
     private val deviceLog: ((Int, String) -> Unit)? = null,
+    /**
+     * Called on the reader thread after every state message with the entities and states known so far. Unlike
+     * [states], which is conflated, this sees each change, so a short pulse (a shock sensor) is never skipped.
+     */
+    private val onStates: ((Map<Int, EntityInfo>, Map<Int, EntityState>) -> Unit)? = null,
 ) {
     private val _device = MutableStateFlow<DeviceInfo?>(null)
     private val _entities = MutableStateFlow<Map<Int, EntityInfo>>(emptyMap())
@@ -54,6 +63,8 @@ class EspHomeClient(
         try {
             session(expectedName)
         } catch (e: java.io.IOException) {
+            // A cancelled session closes its socket to unblock the reader; that is a cancellation, not a link failure.
+            currentCoroutineContext().ensureActive()
             if (!closeRequested) throw e
         }
     }
@@ -61,14 +72,25 @@ class EspHomeClient(
     private suspend fun session(expectedName: String?) = coroutineScope {
         val s = Socket()
         socket = s
+        // Blocking socket calls ignore thread interrupts, so cancellation (a settings change, a failed ping) would
+        // otherwise wait for the next message or the read timeout. Undispatched: registered before any I/O starts.
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                closeSocket()
+            }
+        }
         try {
             runInterruptible(Dispatchers.IO) {
                 s.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
-                s.soTimeout = READ_TIMEOUT_MS
+                // A device that accepts but never answers must not stall the guard for the full read timeout.
+                s.soTimeout = HANDSHAKE_TIMEOUT_MS
                 s.tcpNoDelay = true
             }
             val t = NoiseTransport(s.getInputStream(), s.getOutputStream())
             val hello = runInterruptible(Dispatchers.IO) { t.handshake(psk) }
+            s.soTimeout = READ_TIMEOUT_MS
             if (expectedName != null && hello.name.isNotEmpty() && hello.name != expectedName) {
                 throw ProtocolException("found '${hello.name}' at $host, expected '$expectedName'")
             }
@@ -158,12 +180,14 @@ class EspHomeClient(
         }
         log?.invoke("state ${_entities.value[state.key]?.objectId ?: state.key}: $state")
         _states.update { it + (state.key to state) }
+        onStates?.invoke(_entities.value, _states.value)
     }
 
     companion object {
         const val DEFAULT_PORT = 6053
         private const val LOG_LEVEL_INFO = 3
         private const val CONNECT_TIMEOUT_MS = 5_000
+        private const val HANDSHAKE_TIMEOUT_MS = 10_000
         private const val PING_INTERVAL_MS = 20_000L
         // Three missed pings and the link counts as dead.
         private const val READ_TIMEOUT_MS = 65_000

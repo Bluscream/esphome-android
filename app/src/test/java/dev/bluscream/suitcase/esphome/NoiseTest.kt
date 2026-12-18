@@ -14,7 +14,7 @@ import java.security.SecureRandom
  * Independent responder for NNpsk0, written straight from the Noise spec, so the initiator is checked against
  * a second implementation rather than against itself. Interop with real firmware is covered by LiveDeviceTest.
  */
-private class Responder(private val psk: ByteArray) {
+internal class Responder(private val psk: ByteArray) {
     private var h: ByteArray
     private var ck: ByteArray
     private var k: CipherState? = null

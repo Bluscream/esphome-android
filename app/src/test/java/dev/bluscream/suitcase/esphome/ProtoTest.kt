@@ -46,6 +46,25 @@ class ProtoTest {
         ProtoFields(byteArrayOf(0x12, 0x05, 0x61))
     }
 
+    /** Regression: a length near Int.MAX_VALUE overflowed the bounds check and escaped as IllegalArgumentException. */
+    @Test(expected = ProtocolException::class)
+    fun rejectsHugeDeclaredLength() {
+        // field 2, length-delimited, length 0x7FFFFFFF, one byte of data
+        ProtoFields(byteArrayOf(0x12, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x07, 0x61))
+    }
+
+    /** Regression: accuracy_decimals is signed; -1 reached String.format as "%.-1f" and crashed the readings list. */
+    @Test
+    fun clampsSensorDecimals() {
+        fun sensor(decimals: Long) = Messages.entity(
+            MsgType.LIST_SENSOR,
+            ProtoWriter().fixed32(2, 1).string(3, "Uptime").uint(7, decimals).toByteArray(),
+        )!!.decimals
+        assertEquals(2, sensor(2))
+        assertEquals(0, sensor(-1))
+        assertEquals(6, sensor(40))
+    }
+
     @Test
     fun decodesSwitchCommandFields() {
         val f = ProtoFields(Messages.switchCommand(key = 0x1234, on = true))

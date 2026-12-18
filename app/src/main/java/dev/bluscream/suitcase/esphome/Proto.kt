@@ -107,7 +107,8 @@ class ProtoFields(bytes: ByteArray) {
     fun strings(field: Int): List<String> = lengths[field]?.map { it.decodeToString() } ?: emptyList()
 
     private fun skip(pos: Int, count: Int, size: Int): Int {
-        if (count < 0 || pos + count > size) throw ProtocolException("truncated field")
+        // `pos + count` would overflow for a huge declared length and slip past the check.
+        if (count < 0 || count > size - pos) throw ProtocolException("truncated field")
         return pos + count
     }
 }
