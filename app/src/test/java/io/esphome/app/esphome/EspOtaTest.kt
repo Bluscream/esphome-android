@@ -84,6 +84,62 @@ class EspOtaTest {
         }
     }
 
+    /** A device that answers the first bytes from [script] and then hangs up. */
+    private fun scripted(script: (DataInputStream, java.io.OutputStream) -> Unit): ServerSocket {
+        val server = ServerSocket(0)
+        thread {
+            try {
+                server.accept().use { s ->
+                    val i = DataInputStream(s.getInputStream())
+                    i.readFully(ByteArray(5))
+                    s.getOutputStream().write(byteArrayOf(0x00, 0x02))
+                    i.readUnsignedByte()
+                    script(i, s.getOutputStream())
+                }
+            } catch (_: java.io.IOException) {
+                // The client hanging up first is part of some scripts; its side of the exchange is what is asserted.
+            }
+        }
+        return server
+    }
+
+    private fun failure(server: ServerSocket, firmware: ByteArray = byteArrayOf(1, 2, 3)): Throwable? =
+        runCatching { EspOta("127.0.0.1", null, server.localPort, timeoutMs = 2_000).upload(firmware) }.exceptionOrNull()
+
+    /** Regression: an error code in place of the feature byte was read as "no compression" and surfaced as a lost link. */
+    @Test
+    fun refusalAtFeatureNegotiationIsReported() {
+        scripted { _, o -> o.write(0x94) }.use { server ->
+            val e = failure(server)
+            assertTrue("got $e", e is OtaException && e.message!!.contains("encrypted OTA"))
+        }
+    }
+
+    /** Regression: a link lost after the whole image arrived read like a plain failure, inviting a second flash. */
+    @Test
+    fun linkLostAfterTheLastChunkWarnsThatTheDeviceMayInstall() {
+        scripted { i, o ->
+            o.write(0x40) // no compression
+            o.write(0x41) // no auth
+            val size = i.readInt()
+            o.write(0x42)
+            i.readFully(ByteArray(32))
+            o.write(0x43)
+            i.readFully(ByteArray(size))
+            o.write(0x47)
+        }.use { server ->
+            val e = failure(server)
+            assertTrue("got $e", e is OtaException && e !is OtaLinkException && e.message!!.contains("may be installing"))
+        }
+    }
+
+    /** Regression: an empty file threw IllegalArgumentException, which the upload screen did not catch. */
+    @Test
+    fun emptyFirmwareIsAnOtaError() {
+        val e = runCatching { EspOta("127.0.0.1", null, 1).upload(ByteArray(0)) }.exceptionOrNull()
+        assertTrue("got $e", e is OtaException)
+    }
+
     @Test
     fun wrongPasswordIsReported() {
         val received = Received()

@@ -11,7 +11,10 @@ import java.security.SecureRandom
 import java.util.zip.Deflater
 import java.util.zip.GZIPOutputStream
 
-class OtaException(message: String) : IOException(message)
+open class OtaException(message: String) : IOException(message)
+
+/** The connection failed, as opposed to the device answering with an error code. */
+class OtaLinkException(message: String) : OtaException(message)
 
 /**
  * ESPHome's native OTA upload (esphome/espota2.py, OTA protocol 2): magic → version → client features → optional
@@ -27,7 +30,7 @@ class EspOta(
     private val timeoutMs: Int = TIMEOUT_MS,
 ) {
     fun upload(firmware: ByteArray, progress: (Float) -> Unit = {}) {
-        require(firmware.isNotEmpty()) { "empty firmware" }
+        if (firmware.isEmpty()) throw OtaException("the firmware file is empty")
         Socket().use { s ->
             s.connect(InetSocketAddress(host, port), timeoutMs)
             s.soTimeout = timeoutMs
@@ -39,7 +42,10 @@ class EspOta(
             check(ok, RESPONSE_OK, "version")
             if (version.toInt() !in 1..2) throw OtaException("device speaks OTA version $version, this app supports 1–2")
             output.send(byteArrayOf((FEATURE_COMPRESSION or FEATURE_SHA256_AUTH).toByte()))
-            val gzip = input.read(1, "features")[0].toUByte().toInt() == RESPONSE_SUPPORTS_COMPRESSION
+            val features = input.read(1, "features")[0].toUByte().toInt()
+            // Like espota2's check_error: a device that refuses here (e.g. it requires encrypted OTA) says why.
+            if (features in ERRORS) throw OtaException(errorText(features))
+            val gzip = features == RESPONSE_SUPPORTS_COMPRESSION
             authenticate(input, output)
             val payload = if (gzip) gzip(firmware) else firmware
             s.soTimeout = DATA_TIMEOUT_MS
@@ -53,11 +59,21 @@ class EspOta(
                 output.write(payload, offset, end - offset)
                 output.flush()
                 offset = end
-                if (version >= 2) check(input.read(1, "chunk")[0], RESPONSE_CHUNK_OK, "chunk")
+                if (version >= 2) {
+                    try {
+                        check(input.read(1, "chunk")[0], RESPONSE_CHUNK_OK, "chunk")
+                    } catch (e: OtaLinkException) {
+                        throw if (offset < payload.size) e else committed(e)
+                    }
+                }
                 progress(offset.toFloat() / payload.size)
             }
-            check(input.read(1, "receive")[0], RESPONSE_RECEIVE_OK, "receive")
-            check(input.read(1, "end")[0], RESPONSE_UPDATE_END_OK, "end")
+            try {
+                check(input.read(1, "receive")[0], RESPONSE_RECEIVE_OK, "receive")
+                check(input.read(1, "end")[0], RESPONSE_UPDATE_END_OK, "end")
+            } catch (e: OtaLinkException) {
+                throw committed(e)
+            }
             // The device reboots into the new firmware either way; the ack only tells it we got the result.
             try {
                 output.send(byteArrayOf(RESPONSE_OK.toByte()))
@@ -85,6 +101,13 @@ class EspOta(
         if (result != RESPONSE_AUTH_OK) throw OtaException(errorText(result))
     }
 
+    /**
+     * A link failure once the device has the whole image: it commits and reboots on its own from there, so this
+     * must not read like an invitation to upload again (espota2 `_committed_error`).
+     */
+    private fun committed(e: OtaLinkException) =
+        OtaException("${e.message}. The device had the complete firmware and may be installing it; check before uploading again")
+
     private fun check(got: Byte, expected: Int, step: String) {
         val v = got.toUByte().toInt()
         if (v != expected) throw OtaException("$step: ${errorText(v)}")
@@ -93,7 +116,7 @@ class EspOta(
     private fun DataInputStream.read(n: Int, step: String): ByteArray = try {
         ByteArray(n).also { readFully(it) }
     } catch (e: IOException) {
-        throw OtaException("$step: connection lost (${e.message})")
+        throw OtaLinkException("$step: connection lost (${e.message})")
     }
 
     private fun OutputStream.send(bytes: ByteArray) {
@@ -131,6 +154,8 @@ class EspOta(
             0x86 to "flash config mismatch", 0x87 to "the new firmware's flash config does not fit",
             0x88 to "not enough space (ESP8266)", 0x89 to "not enough space (ESP32)", 0x8A to "no update partition",
             0x8B to "checksum mismatch", 0x8C to "not enough space (RP2040)", 0x8D to "invalid firmware signature",
+            0x8E to "the device does not support this kind of update", 0x8F to "partition table check failed",
+            0x90 to "partition table update failed", 0x91 to "bootloader check failed", 0x92 to "bootloader update failed",
             0x93 to "version downgrade refused", 0x94 to "the device requires encrypted OTA",
             0x95 to "another update is already running", 0xFF to "unknown device error",
         )

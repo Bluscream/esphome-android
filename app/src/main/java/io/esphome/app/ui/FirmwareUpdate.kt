@@ -1,5 +1,6 @@
 package io.esphome.app.ui
 
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -31,6 +32,7 @@ import io.esphome.app.esphome.EspOta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 /** "Update firmware": pick a compiled `.bin` (ESPHome's firmware.bin / *.ota.bin) and upload it over native OTA. */
@@ -76,15 +78,19 @@ fun FirmwareUpdate(device: KnownDevice, online: Boolean, defaultPassword: String
                 scope.launch {
                     result = withContext(Dispatchers.IO) {
                         try {
-                            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                ?: throw IOException("cannot read the file")
-                            EspOta(device.lastIp, password.text.toString().ifBlank { null }, port.toIntOrNull() ?: defaultPort(device.model))
-                                .upload(bytes) { p -> progress = p }
+                            val target = port.trim().toIntOrNull()?.takeIf { it in 1..MAX_PORT }
+                                ?: throw IOException("the OTA port must be a number from 1 to $MAX_PORT")
+                            val bytes = readFirmware(context, uri)
+                            EspOta(device.lastIp, password.text.toString().ifBlank { null }, target).upload(bytes) { p -> progress = p }
                             Log.i(TAG, "OTA to ${device.name} done (${bytes.size} bytes)")
                             "Uploaded. ${device.title} is restarting into the new firmware."
                         } catch (e: IOException) {
                             Log.w(TAG, "OTA to ${device.name} failed", e)
                             "Update failed: ${e.message}"
+                        } catch (e: SecurityException) {
+                            // The picker's read grant is gone (e.g. the app was restarted since the file was chosen).
+                            Log.w(TAG, "OTA to ${device.name}: file not readable", e)
+                            "Update failed: the file can no longer be read; choose it again."
                         }
                     }
                     progress = -1f
@@ -96,8 +102,28 @@ fun FirmwareUpdate(device: KnownDevice, online: Boolean, defaultPassword: String
     }
 }
 
+/** Reads the picked file, refusing anything too large to be firmware before it exhausts the heap. */
+private fun readFirmware(context: Context, uri: Uri): ByteArray {
+    val stream = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot read the file")
+    return stream.use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(READ_BUFFER)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            out.write(buffer, 0, n)
+            if (out.size() > MAX_FIRMWARE) throw IOException("the file is over ${MAX_FIRMWARE / MIB} MB, too large for firmware")
+        }
+        out.toByteArray()
+    }
+}
+
 /** ESPHome's default OTA ports: 3232 on ESP32 boards, 8266 elsewhere (ESP8266 and most others). */
 internal fun defaultPort(model: String): Int =
     if (model.contains("esp32", ignoreCase = true)) EspOta.DEFAULT_PORT_ESP32 else EspOta.DEFAULT_PORT_ESP8266
 
 private const val TAG = "ESPHomeOta"
+private const val MAX_PORT = 65535
+private const val MIB = 1024 * 1024
+private const val MAX_FIRMWARE = 64 * MIB
+private const val READ_BUFFER = 64 * 1024
