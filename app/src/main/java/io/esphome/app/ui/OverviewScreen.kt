@@ -85,7 +85,7 @@ private fun GuardCard(status: Status, config: Config, onGuardChange: (Boolean) -
     val context = LocalContext.current
     // Re-checked whenever the status changes, so the warning clears soon after the permission is granted.
     val alarmsEnabled by produceState(true, status) { value = Notifier.alarmsEnabled(context) }
-    Section("Guard") {
+    Section("Background service") {
         if (!alarmsEnabled) {
             Text(
                 "Notifications are off for this app or its alarm channel: an alarm would not reach you.",
@@ -100,9 +100,7 @@ private fun GuardCard(status: Status, config: Config, onGuardChange: (Boolean) -
             }
             Switch(checked = config.serviceEnabled, onCheckedChange = onGuardChange)
         }
-        val device = status.device
-        if (device != null) Text("${device.friendlyName.ifBlank { device.name }} · ${device.model} · ${device.version}")
-        status.host?.let { Text("IP $it${status.foundVia?.let { v -> " (via $v)" } ?: ""}") }
+
     }
 }
 
@@ -139,7 +137,7 @@ private fun OverviewCard(status: Status, devices: Map<String, KnownDevice>, queu
     val shizukuInfo by produceState("…", shizuku) { value = withContext(Dispatchers.IO) { ShizukuShell.describe() } }
     Section("Overview") {
         InfoRow("Known devices", devices.size.toString())
-        InfoRow("Online now", if (status.link == Link.CONNECTED) "1 (guarded)" else "0")
+        InfoRow("Online now", status.onlineCount.toString())
         InfoRow("On the hotspot", status.clients.size.toString())
         InfoRow("Queued changes", queue.size.toString())
         InfoRow("Shizuku", shizukuInfo)
@@ -161,15 +159,16 @@ private const val SHIZUKU_POLL_MS = 2_000L
 private fun linkLabel(link: Link) = when (link) {
     Link.STOPPED -> "Stopped"
     Link.NEEDS_SETUP -> "Needs setup"
-    Link.SEARCHING -> "Searching"
+    Link.SEARCHING -> "Running"
     Link.CONNECTING -> "Connecting"
     Link.CONNECTED -> "Connected"
     Link.RETRYING -> "Reconnecting"
+    Link.NEEDS_KEY -> "Needs a key"
 }
 
 @Composable
 private fun linkColor(link: Link) = when (link) {
     Link.CONNECTED -> MaterialTheme.colorScheme.primary
-    Link.NEEDS_SETUP, Link.RETRYING -> MaterialTheme.colorScheme.error
+    Link.NEEDS_SETUP, Link.RETRYING, Link.NEEDS_KEY -> MaterialTheme.colorScheme.error
     else -> MaterialTheme.colorScheme.onSurface
 }

@@ -41,7 +41,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
 
-/** Keeps the hotspot up, finds and stays connected to the suitcase ESP, and raises notifications. */
+/** Keeps the hotspot up, finds every ESPHome device in reach, stays connected to all of them, raises notifications. */
 class GuardService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -93,20 +93,20 @@ class GuardService : Service() {
     override fun onDestroy() {
         scope.cancel()
         notifier.shutDown()
-        GuardState.client?.close()
-        GuardState.client = null
+        GuardState.clients.values.forEach { it.close() }
+        GuardState.clients.clear()
         GuardState.update { Status() }
         wakeLock?.takeIf { it.isHeld }?.release()
         super.onDestroy()
     }
 
     private suspend fun supervise(config: Config) = coroutineScope {
+        launch { keepHotspot(config) }
         if (!config.complete) {
-            setLink(Link.NEEDS_SETUP, "Set device name and API key")
+            setLink(Link.NEEDS_SETUP, "Set the default API key in Settings")
             return@coroutineScope
         }
-        launch { keepHotspot(config) }
-        connectLoop(config)
+        manageDevices(config)
     }
 
     /** Lists hotspot clients and names the ESPHome ones (see [ProbeCache]). */
@@ -173,85 +173,104 @@ class GuardService : Service() {
         return up != null
     }
 
-    private suspend fun connectLoop(config: Config) {
-        val psk = try {
-            NoiseInitiator.decodePsk(config.apiKey)
-        } catch (e: ProtocolException) {
-            setLink(Link.NEEDS_SETUP, e.message ?: "Invalid API key")
-            return
-        }
-        val watcher = AlertEngine()
-        var wasConnected = false
-        var searches = 0
-
-        /** One search-and-session round; returns how long to wait before the next, or null to give up. */
-        suspend fun round(): Long? {
-            GuardState.update { it.copy(host = null, foundVia = null, device = null) }
-            setLink(Link.SEARCHING, "Looking for ${config.deviceName}")
-            val nets = listOfNotNull(hotspot.current(), hotspot.station())
-            val candidates = GuardState.status.value.clients
-                .sortedBy { !it.client.looksLikeEsp }
-                .map { it.client.ip }
-            val found = Found.manual(config.manualAddress)
-                ?: finder.find(config.deviceName, nets, candidates, sweep = SearchPolicy.sweep(searches++))
-            if (found == null) {
-                setLink(Link.SEARCHING, "Not found on ${nets.joinToString { it.iface }.ifBlank { "any network" }}")
-                return SEARCH_RETRY_MS
-            }
-            GuardState.update { it.copy(host = found.host, foundVia = found.via) }
-            setLink(Link.CONNECTING, "Connecting to ${found.host}")
-            val failure = session(config, psk, found, watcher) {
-                if (!wasConnected) notifier.connectionRestored(found.host)
-                wasConnected = true
-                searches = 0
-            }
-            if (failure is InvalidKeyException) {
-                setLink(Link.NEEDS_SETUP, "API key rejected by the device")
-                return null
-            }
-            if (wasConnected) notifier.connectionLost(failure?.message ?: "Device closed the connection")
-            wasConnected = false
-            setLink(Link.RETRYING, failure?.message ?: "Disconnected")
-            return RECONNECT_DELAY_MS
-        }
-
+    /**
+     * Finds every ESPHome device in reach and keeps one session per device. A device is tried with its own key if
+     * one was set, else the default key; one that refuses it is marked as needing a key and left alone until the
+     * user enters one. Dropped sessions end and are restarted by the next discovery round.
+     */
+    private suspend fun manageDevices(config: Config) = coroutineScope {
+        val sessions = HashMap<String, Job>()
+        var rounds = 0
         while (true) {
-            val pause = try {
-                round()
+            try {
+                val nets = listOfNotNull(hotspot.current(), hotspot.station())
+                val candidates = GuardState.status.value.clients.sortedBy { !it.client.looksLikeEsp }.map { it.client.ip to "hotspot client" } +
+                    Repository.devices.value.values.filter { it.lastIp.isNotBlank() }.map { it.lastIp to it.foundVia.ifBlank { "last address" } } +
+                    listOfNotNull(Found.manual(config.manualAddress)?.let { it.host to "manual address" })
+                // Devices with a live session are not probed again: the probe's dummy handshake makes the
+                // firmware log a HANDSHAKESTATE_READ_FAILED warning every round.
+                val busy = GuardState.status.value.devices.values.filter { sessions[it.name]?.isActive == true }.mapTo(HashSet()) { it.host }
+                val found = finder.discover(nets, candidates.filter { it.first !in busy }, sweep = SearchPolicy.sweep(rounds++), skip = busy)
+                val needsKey = Repository.needsKey.value
+                for ((name, where) in found) {
+                    Repository.seen(name, where.host, "", where.via)
+                    if (name in needsKey) {
+                        GuardState.setDevice(DeviceLink(name, Link.NEEDS_KEY, where.host, where.via, "Needs its API key"))
+                        continue
+                    }
+                    if (sessions[name]?.isActive == true) continue
+                    sessions[name] = launch { runDevice(config, name, where) }
+                }
+                setLink(Link.SEARCHING, summary())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RuntimeException) {
-                // Discovery leans on NSD and Shizuku, which fail in undocumented ways; the guard must outlive them.
-                Log.w(TAG, "connect round failed", e)
-                setLink(Link.RETRYING, e.message ?: e.javaClass.simpleName)
-                RECONNECT_DELAY_MS
+                // Discovery leans on NSD and Shizuku, which fail in undocumented ways; the service must outlive them.
+                Log.w(TAG, "discovery round failed", e)
             }
-            delay(pause ?: return)
+            delay(DISCOVERY_MS)
         }
     }
 
+    private fun summary(): String {
+        val s = GuardState.status.value
+        val known = Repository.devices.value.size
+        return "${s.onlineCount} of $known device${if (known == 1) "" else "s"} online"
+    }
+
+    /** One device's session from connect to disconnect, with its alerts, queue flush and notifications. */
+    private suspend fun runDevice(config: Config, name: String, found: Found) {
+        val key = Repository.keyFor(name) ?: config.apiKey
+        val psk = try {
+            NoiseInitiator.decodePsk(key)
+        } catch (_: ProtocolException) {
+            Repository.markNeedsKey(name)
+            GuardState.setDevice(DeviceLink(name, Link.NEEDS_KEY, found.host, found.via, "Stored key is invalid"))
+            return
+        }
+        GuardState.setDevice(DeviceLink(name, Link.CONNECTING, found.host, found.via, "Connecting"))
+        var connected = false
+        val failure = session(name, psk, found) {
+            if (!connected) GuardState.setDevice(DeviceLink(name, Link.CONNECTED, found.host, found.via, "Connected"))
+            connected = true
+            setLink(Link.SEARCHING, summary())
+        }
+        when {
+            failure is InvalidKeyException -> {
+                Repository.markNeedsKey(name)
+                GuardState.setDevice(DeviceLink(name, Link.NEEDS_KEY, found.host, found.via, "Refused the API key"))
+                notifier.needsKey(name)
+            }
+            else -> {
+                if (connected) notifier.connectionLost(name, failure?.message ?: "closed the connection")
+                GuardState.setDevice(DeviceLink(name, Link.RETRYING, found.host, found.via, failure?.message ?: "Disconnected"))
+            }
+        }
+        setLink(Link.SEARCHING, summary())
+    }
+
     /** Runs one session; returns the error that ended it, or null for a clean disconnect. */
-    private suspend fun session(config: Config, psk: ByteArray, found: Found, watcher: AlertEngine, onReady: () -> Unit): Exception? {
+    private suspend fun session(name: String, psk: ByteArray, found: Found, onReady: () -> Unit): Exception? {
         val host = found.host
-        val deviceTag = "ESP/${config.deviceName}".take(MAX_TAG)
+        val deviceTag = "ESP/$name".take(MAX_TAG)
+        val alerts = AlertEngine()
         val client = EspHomeClient(
             host, psk, "ESPHome (${android.os.Build.MODEL})", found.port,
-            log = { msg -> Log.d("ESPHomeApi", msg) },
+            log = { msg -> Log.d("ESPHomeApi", "$name: $msg") },
             deviceLog = { level, text -> Log.println(logPriority(level), deviceTag, text) },
-            // Straight from the reader, not through the conflated flows below: a shock pulse shorter than one
-            // pass of the mirror would otherwise never reach the watcher.
+            // Straight from the reader, not through the conflated flows below: a pulse shorter than one pass of the
+            // mirror would otherwise never reach the alert engine.
             onStates = { entities, states ->
-                val rules = Repository.alerts.value.filter { it.device == config.deviceName }
-                watcher.update(rules, entities, states).forEach { notifier.alert(it) }
+                val rules = Repository.alerts.value.filter { it.device == name }
+                alerts.update(rules, entities, states).forEach { notifier.alert(it) }
             },
         )
-        GuardState.client = client
+        GuardState.clients[name] = client
         return try {
             coroutineScope {
                 var recorded = false
                 val mirror = launch {
                     combine(client.ready, client.device, client.entities, client.states) { ready, device, entities, states ->
-                        GuardState.update { it.copy(device = device, entities = entities, states = states) }
                         if (ready && device != null) {
                             if (!recorded) {
                                 // Remember the device, then apply whatever was changed while it was away.
@@ -260,14 +279,13 @@ class GuardService : Service() {
                                 Repository.sessionEntities(device.name, entities)
                                 Repository.initAlerts(device.name, entities.values)
                                 Commands.flush(device.name, client)
+                                onReady()
                             }
                             Repository.sessionStates(device.name, states)
-                            setLink(Link.CONNECTED, "Connected to ${device.friendlyName.ifBlank { host }}")
-                            onReady()
                         }
                     }.collect {}
                 }
-                client.run(config.deviceName)
+                client.run(name)
                 mirror.cancel()
             }
             null
@@ -276,13 +294,12 @@ class GuardService : Service() {
         } catch (e: IOException) {
             e
         } catch (e: RuntimeException) {
-            // Returned like a link failure so the loss is still reported and the loop reconnects.
-            Log.w(TAG, "session failed", e)
+            // Returned like a link failure so the loss is still reported and the device is retried.
+            Log.w(TAG, "session with $name failed", e)
             e
         } finally {
             client.close()
-            GuardState.client = null
-            GuardState.update { it.copy(states = emptyMap()) }
+            GuardState.clients.remove(name, client)
             Repository.flushState()
         }
     }
@@ -308,8 +325,7 @@ class GuardService : Service() {
         private const val MAX_TAG = 23
         private const val ACTION_STOP = "io.esphome.app.STOP"
         private const val HOTSPOT_CHECK_MS = 10_000L
-        private const val SEARCH_RETRY_MS = 10_000L
-        private const val RECONNECT_DELAY_MS = 3_000L
+        private const val DISCOVERY_MS = 15_000L
 
         fun start(context: Context) = context.startForegroundService(Intent(context, GuardService::class.java))
 

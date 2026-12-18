@@ -69,9 +69,12 @@ class Notifier(private val context: Context) {
         manager.cancel(STATUS_ID)
     }
 
-    fun connectionLost(detail: String) = post(LINK_ID, builder(LINK, "Device disconnected", detail).build())
+    fun connectionLost(device: String, detail: String) =
+        post(LINK_ID + device.hashCode().and(ALERT_ID_MASK), builder(LINK, "$device disconnected", detail).build())
 
-    fun connectionRestored(host: String) = post(LINK_ID, builder(LINK, "Device connected", host).setTimeoutAfter(RESTORED_TIMEOUT_MS).build())
+    fun needsKey(device: String) =
+        post(KEY_ID + device.hashCode().and(ALERT_ID_MASK), builder(LINK, "$device needs its API key", "It refused the default key. Open it in the app to enter its own.").build())
+
 
     fun hotspotDown(detail: String) = post(HOTSPOT_ID, builder(LINK, "Hotspot is off", detail).build())
 
@@ -107,6 +110,7 @@ class Notifier(private val context: Context) {
         const val STATUS_ID = 1
         private const val ALARM_ID = 2
         private const val ALERT_ID = 1_000
+        private const val KEY_ID = 200_000
         private const val ALERT_ID_MASK = 0xFFFF
         private const val ALERT = "alert"
         private const val LINK_ID = 3
@@ -114,7 +118,6 @@ class Notifier(private val context: Context) {
         private const val STATUS = "status"
         private const val LINK = "link"
         private const val ALARM = "alarm"
-        private const val RESTORED_TIMEOUT_MS = 60_000L
 
         /** Whether an alarm would actually reach the user: notifications allowed and the alarm channel not muted. */
         fun alarmsEnabled(context: Context): Boolean {

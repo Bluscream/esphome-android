@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -61,6 +62,75 @@ class DeviceFinder(private val context: Context) {
      * with a long timeout before mDNS and the slow full sweep, because an ESP8266 behind a phone hotspot often
      * needs well over a second to accept a connection.
      */
+    /**
+     * Every ESPHome device that answers: [candidates] (hotspot clients and last known addresses, probed with a long
+     * timeout), mDNS browsing, and with [sweep] a full scan of [nets]. Keyed by ESPHome name; the first source wins.
+     */
+    suspend fun discover(
+        nets: List<LocalNet>,
+        candidates: List<Pair<String, String>>,
+        sweep: Boolean,
+        skip: Set<String> = emptySet(),
+    ): Map<String, Found> = coroutineScope {
+        val found = java.util.concurrent.ConcurrentHashMap<String, Found>()
+        val gate = Semaphore(PARALLEL)
+        candidates.distinctBy { it.first }.map { (ip, via) ->
+            async(Dispatchers.IO) { gate.withPermit { probe(ip, CANDIDATE_TIMEOUT_MS)?.let { found.putIfAbsent(it, Found(ip, via)) } } }
+        }.awaitAll()
+        for ((name, ip) in mdnsAll()) found.putIfAbsent(name, Found(ip, "mDNS"))
+        if (sweep) {
+            for (net in nets) scanAll(net, skip).forEach { (name, ip) -> found.putIfAbsent(name, Found(ip, "scan of ${net.iface}")) }
+        }
+        found
+    }
+
+    /** Browses `_esphomelib._tcp` for [BROWSE_MS] and resolves each service; returns name → IPv4. */
+    private suspend fun mdnsAll(): Map<String, String> {
+        val nsd = context.getSystemService(NsdManager::class.java)
+        val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
+        val lock = wifi.createMulticastLock("esphome-mdns").apply { setReferenceCounted(false) }
+        val names = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onServiceFound(info: NsdServiceInfo) {
+                names += info.serviceName
+            }
+
+            override fun onServiceLost(info: NsdServiceInfo) = Unit
+            override fun onDiscoveryStarted(serviceType: String) = Unit
+            override fun onDiscoveryStopped(serviceType: String) = Unit
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+        }
+        lock.acquire()
+        try {
+            nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+            delay(BROWSE_MS)
+        } finally {
+            try {
+                nsd.stopServiceDiscovery(listener)
+            } catch (_: IllegalArgumentException) {
+                // Discovery never started (e.g. no network); nothing to stop.
+            }
+            lock.release()
+        }
+        return names.mapNotNull { n -> withTimeoutOrNull(MDNS_TIMEOUT_MS) { resolve(n) }?.let { n to it } }.toMap()
+    }
+
+    /** Every address of a /24 around [net] that answers as an ESPHome device: name → IP. */
+    private suspend fun scanAll(net: LocalNet, skip: Set<String>): Map<String, String> = coroutineScope {
+        val base = net.address.address
+        val own = base[3].toInt() and 0xFF
+        val gate = Semaphore(PARALLEL)
+        (1..LAST_HOST).filter { it != own }.map { last ->
+            async(Dispatchers.IO) {
+                gate.withPermit {
+                    val ip = InetAddress.getByAddress(byteArrayOf(base[0], base[1], base[2], last.toByte())).hostAddress
+                    ip?.takeIf { it !in skip }?.let { probe(it, SCAN_TIMEOUT_MS, quiet = true)?.let { name -> name to ip } }
+                }
+            }
+        }.awaitAll().filterNotNull().toMap()
+    }
+
     suspend fun find(deviceName: String, nets: List<LocalNet>, candidates: List<String> = emptyList(), sweep: Boolean = true): Found? {
         for (ip in candidates) {
             if (probe(ip, CANDIDATE_TIMEOUT_MS) == deviceName) return Found(ip, "hotspot client")
@@ -186,6 +256,7 @@ class DeviceFinder(private val context: Context) {
 
     private companion object {
         const val SERVICE_TYPE = "_esphomelib._tcp"
+        const val BROWSE_MS = 4_000L
         const val MDNS_TIMEOUT_MS = 6_000L
         const val CANDIDATE_TIMEOUT_MS = 2_500
         const val SCAN_TIMEOUT_MS = 1_200

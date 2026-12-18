@@ -73,7 +73,7 @@ object Commands {
 
     private fun liveClient(device: String): EspHomeClient? {
         val status = GuardState.status.value
-        return GuardState.client?.takeIf { it.ready.value && status.device?.name == device }
+        return GuardState.clients[device]?.takeIf { it.ready.value && status.online(device) }
     }
 
     /** Resolves the entity by object id (keys change between firmware builds) and sends; false if it could not. */

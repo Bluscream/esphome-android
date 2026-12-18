@@ -56,7 +56,6 @@ import io.esphome.app.R
 import io.esphome.app.data.KnownDevice
 import io.esphome.app.data.Repository
 import io.esphome.app.service.GuardState
-import io.esphome.app.service.Link
 import io.esphome.app.service.Status
 import io.esphome.app.settings.AppSettings
 import kotlinx.coroutines.launch
@@ -207,7 +206,7 @@ internal fun OnlineDot(online: Boolean) {
     )
 }
 
-internal fun isOnline(status: Status, d: KnownDevice) = status.link == Link.CONNECTED && status.device?.name == d.name
+internal fun isOnline(status: Status, d: KnownDevice) = status.online(d.name)
 
 private fun titleFor(screen: String, devices: Map<String, KnownDevice>): String = when {
     screen.startsWith(DEVICE) -> devices[screen.removePrefix(DEVICE)]?.title ?: "ESPHome"

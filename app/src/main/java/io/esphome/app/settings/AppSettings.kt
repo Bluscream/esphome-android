@@ -31,7 +31,8 @@ data class Config(
     /** Epoch millis after which the hotspot is stopped and keep-alive switched off; 0 = keep it forever. */
     val hotspotUntil: Long = 0,
 ) {
-    val complete: Boolean get() = deviceName.isNotBlank() && apiKey.isNotBlank()
+    /** The default API key is all the service needs; devices that refuse it get their own key. */
+    val complete: Boolean get() = apiKey.isNotBlank()
 
     /**
      * The part the guard service acts on. UI-only switches are normalised away, so that toggling the Logs tab

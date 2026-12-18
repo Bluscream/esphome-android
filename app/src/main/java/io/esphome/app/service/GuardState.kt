@@ -1,8 +1,5 @@
 package io.esphome.app.service
 
-import io.esphome.app.esphome.DeviceInfo
-import io.esphome.app.esphome.EntityInfo
-import io.esphome.app.esphome.EntityState
 import io.esphome.app.esphome.EspHomeClient
 import io.esphome.app.hotspot.HotspotClient
 import io.esphome.app.hotspot.LocalNet
@@ -14,9 +11,13 @@ import kotlinx.coroutines.flow.update
 
 data class ClientInfo(val client: HotspotClient, val espName: String?)
 
-enum class Link { STOPPED, NEEDS_SETUP, SEARCHING, CONNECTING, CONNECTED, RETRYING }
+enum class Link { STOPPED, NEEDS_SETUP, SEARCHING, CONNECTING, CONNECTED, RETRYING, NEEDS_KEY }
+
+/** One device's connection as the service sees it. */
+data class DeviceLink(val name: String, val link: Link, val host: String = "", val via: String = "", val message: String = "")
 
 data class Status(
+    /** The background service as a whole: STOPPED, NEEDS_SETUP (no default key) or SEARCHING (running). */
     val link: Link = Link.STOPPED,
     val message: String = "",
     val hotspot: LocalNet? = null,
@@ -24,20 +25,22 @@ data class Status(
     /** Devices on the hotspot; `espName` is set for ESPHome devices (from their Noise hello). */
     val clients: List<ClientInfo> = emptyList(),
     val shizuku: ShizukuStatus = ShizukuStatus.NOT_RUNNING,
-    val host: String? = null,
-    val foundVia: String? = null,
-    val device: DeviceInfo? = null,
-    val entities: Map<Int, EntityInfo> = emptyMap(),
-    val states: Map<Int, EntityState> = emptyMap(),
-)
+    /** Every device the service has found or is talking to, by ESPHome name. */
+    val devices: Map<String, DeviceLink> = emptyMap(),
+) {
+    fun online(name: String): Boolean = devices[name]?.link == Link.CONNECTED
+    val onlineCount: Int get() = devices.values.count { it.link == Link.CONNECTED }
+}
 
 /** Process-wide state shared by the service (writer) and the UI (reader). */
 object GuardState {
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
 
-    /** The live session, for sending commands from the UI; null when not connected. */
-    @Volatile var client: EspHomeClient? = null
+    /** Live sessions by device name, for sending commands from the UI. */
+    val clients: MutableMap<String, EspHomeClient> = java.util.concurrent.ConcurrentHashMap()
 
     fun update(change: (Status) -> Status) = _status.update(change)
+
+    fun setDevice(link: DeviceLink) = update { it.copy(devices = it.devices + (link.name to link)) }
 }

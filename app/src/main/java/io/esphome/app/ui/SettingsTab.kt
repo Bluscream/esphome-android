@@ -45,7 +45,6 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
     // Keyed on the stored values so an ADB provisioning push refreshes the form.
     var ssid by remember(initial.ssid) { mutableStateOf(initial.ssid) }
     val password = remember(initial.password) { TextFieldState(initial.password) }
-    var device by remember(initial.deviceName) { mutableStateOf(initial.deviceName) }
     val key = remember(initial.apiKey) { TextFieldState(initial.apiKey) }
     var keep by remember(initial.keepHotspot) { mutableStateOf(initial.keepHotspot) }
     var address by remember(initial.manualAddress) { mutableStateOf(initial.manualAddress) }
@@ -54,8 +53,11 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
     Section("Connection") {
         OutlinedTextField(ssid, { ssid = it; saved = false }, Modifier.fillMaxWidth(), label = { Text("Hotspot SSID") }, singleLine = true)
         OutlinedSecureTextField(password, Modifier.fillMaxWidth(), label = { Text("Hotspot password") })
-        OutlinedTextField(device, { device = it; saved = false }, Modifier.fillMaxWidth(), label = { Text("ESPHome device name") }, singleLine = true)
-        OutlinedSecureTextField(key, Modifier.fillMaxWidth(), label = { Text("API encryption key (base64)") })
+        OutlinedSecureTextField(key, Modifier.fillMaxWidth(), label = { Text("Default API encryption key (base64)") })
+        Text(
+            "Tried on every device first; a device that refuses it asks for its own key on its page.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         OutlinedTextField(
             address, { address = it; saved = false }, Modifier.fillMaxWidth(),
             label = { Text("Fixed address (optional, host[:port])") }, singleLine = true,
@@ -68,7 +70,7 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
                 if (saved) {
                     onSave(
                         initial.copy(
-                            ssid = ssid, password = password.text.toString(), deviceName = device,
+                            ssid = ssid, password = password.text.toString(), 
                             apiKey = key.text.toString(), keepHotspot = keep, manualAddress = address,
                         ),
                     )

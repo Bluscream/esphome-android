@@ -128,7 +128,7 @@ class EspControlsService : ControlsProviderService() {
 
     private fun stateful(d: KnownDevice, e: EntityInfo): Control {
         val state = d.states[e.key]
-        val online = GuardState.status.value.let { it.link == Link.CONNECTED && it.device?.name == d.name }
+        val online = GuardState.status.value.online(d.name)
         return Control.StatefulBuilder(controlId(d, e), openApp())
             .setTitle(e.name).setSubtitle(d.title).setZone(d.title)
             .setDeviceType(kindOf(e) ?: DeviceTypes.TYPE_GENERIC_ON_OFF)

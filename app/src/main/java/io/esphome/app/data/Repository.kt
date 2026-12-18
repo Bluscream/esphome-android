@@ -29,6 +29,11 @@ object Repository {
     val alerts: StateFlow<List<AlertRule>> = _alerts.asStateFlow()
     @Volatile private var alertsInitialized: Set<String> = emptySet()
 
+    /** Device-specific API keys (secrets; never logged) for devices that refused the default key. */
+    private val _keys = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _needsKey = MutableStateFlow<Set<String>>(emptySet())
+    val needsKey: StateFlow<Set<String>> = _needsKey.asStateFlow()
+
     @Volatile private var dir: File? = null
     @Volatile private var lastStateSave = 0L
 
@@ -42,6 +47,9 @@ object Repository {
         val (rules, init) = JsonCodec.alerts(read(File(d, ALERTS)).ifBlank { "{}" })
         _alerts.value = rules
         alertsInitialized = init
+        val keys = runCatching { org.json.JSONObject(read(File(d, KEYS)).let { if (it.startsWith("{")) it else "{}" }) }.getOrNull()
+        _keys.value = keys?.optJSONObject("keys")?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
+        _needsKey.value = keys?.optJSONArray("needsKey")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
         Log.i(TAG, "loaded ${_devices.value.size} devices, ${_queue.value.size} queued commands")
     }
 
@@ -117,6 +125,28 @@ object Repository {
         saveAlerts()
     }
 
+    /** The key to try for [device]: its own if one was set, else null (use the default). */
+    fun keyFor(device: String): String? = _keys.value[device]
+
+    fun setDeviceKey(device: String, key: String) {
+        _keys.update { it + (device to key.trim()) }
+        _needsKey.update { it - device }
+        saveKeys()
+    }
+
+    /** The device refused the key it was offered; it stays unconnected until a key is entered. */
+    fun markNeedsKey(device: String) {
+        _needsKey.update { it + device }
+        saveKeys()
+    }
+
+    private fun saveKeys() = write(KEYS) {
+        org.json.JSONObject()
+            .put("keys", org.json.JSONObject(_keys.value))
+            .put("needsKey", org.json.JSONArray(_needsKey.value.sorted()))
+            .toString()
+    }
+
     private fun saveAlerts() = write(ALERTS) { JsonCodec.alerts(_alerts.value, alertsInitialized) }
 
     private fun edit(name: String, change: (KnownDevice) -> KnownDevice) {
@@ -159,4 +189,5 @@ object Repository {
     private const val DEVICES = "devices.json"
     private const val QUEUE = "queue.json"
     private const val ALERTS = "alerts.json"
+    private const val KEYS = "keys.json"
 }

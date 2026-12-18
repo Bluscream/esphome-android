@@ -32,7 +32,10 @@ import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SmartButton
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.ToggleOn
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +75,8 @@ fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand
     val alerts by Repository.alerts.collectAsState()
     var open by remember { mutableStateOf<Int?>(null) }
     DeviceHeader(device, online, pending.size)
+    val needsKey by Repository.needsKey.collectAsState()
+    if (device.name in needsKey) KeyPrompt(device)
     if (device.entities.isEmpty()) {
         Section("Entities") {
             Text("Not known yet: entities are read when the app connects to this device (set it as the device in Settings).")
@@ -87,6 +92,22 @@ fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand
     EntityGroup("Diagnostic", diagnostic, device, pending, hasAlert) { open = it.key }
     open?.let { key ->
         device.entities[key]?.let { e -> EntitySheet(device, e, online, pending) { open = null } }
+    }
+}
+
+/** Shown when the device refused the default key: its own key, stored and used from now on. */
+@Composable
+private fun KeyPrompt(device: KnownDevice) {
+    val key = rememberTextFieldState()
+    var problem by remember { mutableStateOf<String?>(null) }
+    Section("This device needs its own API key") {
+        Text("It refused the default key. Enter the `api: encryption: key:` from its YAML.", style = MaterialTheme.typography.bodySmall)
+        OutlinedSecureTextField(key, Modifier.fillMaxWidth(), label = { Text("API key (base64)") })
+        problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        Button(onClick = {
+            problem = io.esphome.app.settings.SettingsCheck.problem(key.text.toString(), "")
+            if (problem == null) Repository.setDeviceKey(device.name, key.text.toString())
+        }) { Text("Save and connect") }
     }
 }
 
