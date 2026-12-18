@@ -11,7 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,8 +30,7 @@ fun LogsTab() {
             delay(REFRESH_MS)
         }
     }
-    val context = LocalContext.current
-    val access by produceState("…") { value = withContext(Dispatchers.IO) { LogReader.ensureAccess(context) } }
+    val access by produceState("…") { value = withContext(Dispatchers.IO) { LogReader.access() } }
     Section("Logs") {
         Text(access, style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -88,7 +88,7 @@ fun DeviceDetail(status: Status, device: KnownDevice, queue: List<PendingCommand
             Text("Not known yet: entities are read when the guard connects to this device (set it as the device in Settings).")
         }
     } else {
-        DeviceEntities(device, queue.filter { it.device == device.name })
+        DeviceEntities(device, online, queue.filter { it.device == device.name })
     }
     OutlinedButton(onClick = {
         Repository.forget(device.name)

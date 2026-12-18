@@ -9,12 +9,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -67,7 +73,7 @@ fun SuitcaseControls(device: KnownDevice, live: Boolean, pending: List<PendingCo
 
 /** Every entity of a device: switches, buttons, lights and readings. */
 @Composable
-fun DeviceEntities(device: KnownDevice, pending: List<PendingCommand>) {
+fun DeviceEntities(device: KnownDevice, live: Boolean, pending: List<PendingCommand>) {
     val all = device.entities.values.sortedBy { it.name }
     val s = device.states
     val switches = all.filter { it.kind == EntityKind.SWITCH }
@@ -80,11 +86,15 @@ fun DeviceEntities(device: KnownDevice, pending: List<PendingCommand>) {
                     Commands.setSwitch(device.name, sw.objectId, on)
                 }
             }
+            var confirm by remember { mutableStateOf<EntityInfo?>(null) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 buttons.forEach { b ->
-                    OutlinedButton(onClick = { Commands.press(device.name, b.objectId) }) { Text(b.name + queuedMark(pending, b)) }
+                    OutlinedButton(onClick = { if (isDangerous(b)) confirm = b else Commands.press(device.name, b.objectId) }) {
+                        Text(b.name + queuedMark(pending, b))
+                    }
                 }
             }
+            confirm?.let { b -> ConfirmPress(device, b, live) { confirm = null } }
         }
     }
     if (lights.isNotEmpty()) {
@@ -96,6 +106,37 @@ fun DeviceEntities(device: KnownDevice, pending: List<PendingCommand>) {
     }
     Readings(device)
 }
+
+/** Restart/shutdown/factory reset: confirmed first and only sent live, never queued for later. */
+@Composable
+private fun ConfirmPress(device: KnownDevice, button: EntityInfo, live: Boolean, onDone: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("${button.name}?") },
+        text = {
+            Text(
+                if (live) {
+                    "This is sent to ${device.title} right away."
+                } else {
+                    "${device.title} is offline. This action is never queued; try again when it is online."
+                },
+            )
+        },
+        confirmButton = {
+            if (live) {
+                TextButton(onClick = {
+                    Commands.pressNow(device.name, button.objectId)
+                    onDone()
+                }) { Text(button.name) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text("Cancel") } },
+    )
+}
+
+private fun isDangerous(b: EntityInfo): Boolean = DANGEROUS.any { b.objectId.contains(it) }
+
+private val DANGEROUS = listOf("restart", "shutdown", "factory_reset", "safe_mode")
 
 @Composable
 private fun OfflineNote(device: KnownDevice, pending: List<PendingCommand>) {

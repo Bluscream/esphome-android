@@ -27,6 +27,12 @@ object Commands {
     fun setLight(device: String, objectId: String, on: Boolean? = null, brightness: Float? = null, rgb: Rgb? = null, effect: String? = null) =
         submit(PendingCommand.SetLight(device, objectId, on, brightness, rgb, effect, System.currentTimeMillis()))
 
+    /** Sends a press only if the device is live; never queued (used for restart, shutdown, factory reset). */
+    fun pressNow(device: String, objectId: String) {
+        val client = liveClient(device) ?: return
+        scope.launch { send(client, PendingCommand.Press(device, objectId, System.currentTimeMillis())) }
+    }
+
     private fun submit(cmd: PendingCommand) {
         val client = liveClient(cmd.device)
         if (client == null) {

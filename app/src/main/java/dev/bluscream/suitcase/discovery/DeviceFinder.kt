@@ -142,7 +142,7 @@ class DeviceFinder(private val context: Context) {
             async(Dispatchers.IO) {
                 gate.withPermit {
                     val ip = InetAddress.getByAddress(byteArrayOf(base[0], base[1], base[2], last.toByte())).hostAddress
-                    ip?.takeIf { probe(it, SCAN_TIMEOUT_MS) == deviceName }
+                    ip?.takeIf { probe(it, SCAN_TIMEOUT_MS, quiet = true) == deviceName }
                 }
             }
         }
@@ -150,7 +150,7 @@ class DeviceFinder(private val context: Context) {
     }
 
     /** Opens port 6053 and reads the Noise server hello, which carries the device name, without a key. */
-    suspend fun probe(ip: String, timeoutMs: Int = CANDIDATE_TIMEOUT_MS): String? = withContext(Dispatchers.IO) {
+    suspend fun probe(ip: String, timeoutMs: Int = CANDIDATE_TIMEOUT_MS, quiet: Boolean = false): String? = withContext(Dispatchers.IO) {
         runCatching {
             Socket().use { s ->
                 s.connect(InetSocketAddress(ip, EspHomeClient.DEFAULT_PORT), timeoutMs)
@@ -166,8 +166,8 @@ class DeviceFinder(private val context: Context) {
                 NoiseTransport.parseServerHello(payload).name
             }
         }.onFailure { e ->
-            // Expected for every empty address of a scan; logged at verbose so a real device's failure is visible.
-            android.util.Log.v("SuitcaseFinder", "probe $ip: ${e.javaClass.simpleName}: ${e.message}")
+            // A sweep hits mostly empty addresses; only failures of real candidates are worth a log line.
+            if (!quiet) android.util.Log.d("SuitcaseFinder", "probe $ip: ${e.javaClass.simpleName}: ${e.message}")
         }.getOrNull()
     }
 
