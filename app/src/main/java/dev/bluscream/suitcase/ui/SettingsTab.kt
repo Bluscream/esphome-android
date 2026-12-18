@@ -2,7 +2,7 @@ package dev.bluscream.suitcase.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -24,6 +24,7 @@ import dev.bluscream.suitcase.data.Repository
 import dev.bluscream.suitcase.hotspot.BatteryExemptions
 import dev.bluscream.suitcase.settings.AppSettings
 import dev.bluscream.suitcase.settings.Config
+import dev.bluscream.suitcase.settings.SettingsCheck
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,12 +44,13 @@ fun SettingsTab(config: Config, settings: AppSettings, queue: List<PendingComman
 private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
     // Keyed on the stored values so an ADB provisioning push refreshes the form.
     var ssid by remember(initial.ssid) { mutableStateOf(initial.ssid) }
-    val password = rememberTextFieldState(initial.password)
+    val password = remember(initial.password) { TextFieldState(initial.password) }
     var device by remember(initial.deviceName) { mutableStateOf(initial.deviceName) }
-    val key = rememberTextFieldState(initial.apiKey)
+    val key = remember(initial.apiKey) { TextFieldState(initial.apiKey) }
     var keep by remember(initial.keepHotspot) { mutableStateOf(initial.keepHotspot) }
     var address by remember(initial.manualAddress) { mutableStateOf(initial.manualAddress) }
     var saved by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
     Section("Connection") {
         OutlinedTextField(ssid, { ssid = it; saved = false }, Modifier.fillMaxWidth(), label = { Text("Hotspot SSID") }, singleLine = true)
         OutlinedSecureTextField(password, Modifier.fillMaxWidth(), label = { Text("Hotspot password") })
@@ -61,16 +63,20 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
         LabeledSwitch("Keep hotspot running (Shizuku)", keep) { keep = it; saved = false }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
-                onSave(
-                    initial.copy(
-                        ssid = ssid, password = password.text.toString(), deviceName = device,
-                        apiKey = key.text.toString(), keepHotspot = keep, manualAddress = address,
-                    ),
-                )
-                saved = true
+                problem = SettingsCheck.problem(key.text.toString(), password.text.toString())
+                saved = problem == null
+                if (saved) {
+                    onSave(
+                        initial.copy(
+                            ssid = ssid, password = password.text.toString(), deviceName = device,
+                            apiKey = key.text.toString(), keepHotspot = keep, manualAddress = address,
+                        ),
+                    )
+                }
             }) { Text("Save") }
             if (saved) Text("Saved", style = MaterialTheme.typography.bodySmall)
         }
+        problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
 }
 
