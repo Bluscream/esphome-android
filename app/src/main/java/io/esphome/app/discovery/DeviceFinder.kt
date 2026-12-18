@@ -55,16 +55,12 @@ object SearchPolicy {
     fun sweep(round: Int): Boolean = round < EAGER_ROUNDS || round % SWEEP_EVERY == 0
 }
 
-/** Locates the ESP by name: mDNS first, then a scan of the given /24 networks for port 6053. */
+/** Finds ESPHome devices: known addresses, mDNS, then a scan of the given /24 networks for port 6053. */
 class DeviceFinder(private val context: Context) {
     /**
-     * [candidates] are addresses known to be on the network (hotspot clients, ESP MACs first); they are probed
-     * with a long timeout before mDNS and the slow full sweep, because an ESP8266 behind a phone hotspot often
-     * needs well over a second to accept a connection.
-     */
-    /**
      * Every ESPHome device that answers: [candidates] (hotspot clients and last known addresses, probed with a long
-     * timeout), mDNS browsing, and with [sweep] a full scan of [nets]. Keyed by ESPHome name; the first source wins.
+     * timeout, because an ESP8266 behind a phone hotspot often needs well over a second to accept a connection),
+     * mDNS browsing, and with [sweep] a full scan of [nets]. Keyed by ESPHome name; the first source wins.
      */
     suspend fun discover(
         nets: List<LocalNet>,
@@ -131,29 +127,6 @@ class DeviceFinder(private val context: Context) {
         }.awaitAll().filterNotNull().toMap()
     }
 
-    suspend fun find(deviceName: String, nets: List<LocalNet>, candidates: List<String> = emptyList(), sweep: Boolean = true): Found? {
-        for (ip in candidates) {
-            if (probe(ip, CANDIDATE_TIMEOUT_MS) == deviceName) return Found(ip, "hotspot client")
-        }
-        mdns(deviceName)?.let { return Found(it, "mDNS") }
-        if (!sweep) return null
-        for (net in nets) {
-            scan(deviceName, net)?.let { return Found(it, "scan of ${net.iface}") }
-        }
-        return null
-    }
-
-    private suspend fun mdns(deviceName: String): String? {
-        val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
-        val lock = wifi.createMulticastLock("suitcase-mdns").apply { setReferenceCounted(false) }
-        lock.acquire()
-        try {
-            return withTimeoutOrNull(MDNS_TIMEOUT_MS) { resolve(deviceName) }
-        } finally {
-            lock.release()
-        }
-    }
-
     private suspend fun resolve(deviceName: String): String? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) resolveModern(deviceName) else resolveLegacy(deviceName)
 
@@ -214,22 +187,6 @@ class DeviceFinder(private val context: Context) {
                 }
             }
         }
-    }
-
-    /** Tries every address of a /24 around [net] (prefixes longer than /24 are scanned as /24 too). */
-    private suspend fun scan(deviceName: String, net: LocalNet): String? = coroutineScope {
-        val base = net.address.address
-        val own = base[3].toInt() and 0xFF
-        val gate = Semaphore(PARALLEL)
-        val candidates = (1..LAST_HOST).filter { it != own }.map { last ->
-            async(Dispatchers.IO) {
-                gate.withPermit {
-                    val ip = InetAddress.getByAddress(byteArrayOf(base[0], base[1], base[2], last.toByte())).hostAddress
-                    ip?.takeIf { probe(it, SCAN_TIMEOUT_MS, quiet = true) == deviceName }
-                }
-            }
-        }
-        candidates.awaitAll().firstNotNullOfOrNull { it }
     }
 
     /** Opens port 6053 and reads the Noise server hello, which carries the device name, without a key. */
