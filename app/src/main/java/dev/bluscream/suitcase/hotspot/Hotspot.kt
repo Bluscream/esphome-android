@@ -122,11 +122,27 @@ private object WifiTracker {
     private val ifaces = java.util.concurrent.ConcurrentHashMap<Network, String>()
     private val localOnly: MutableSet<Network> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     @Volatile private var registered = false
+    private val primed = java.util.concurrent.CountDownLatch(1)
 
     fun interfaces(context: Context): Set<String> {
         if (!registered) register(context.applicationContext)
         return ifaces.filterKeys { it !in localOnly }.values.toSet()
     }
+
+    /**
+     * Networks are reported asynchronously after registering. Without this one-time wait the first answer is
+     * empty, the home Wi-Fi's wlan0 is then taken for the hotspot, and its neighbours get probed as "clients".
+     * With no Wi-Fi network at all there is nothing to report, and the wait runs its full [PRIME_MS] once.
+     */
+    private fun awaitFirstReport() {
+        if (primed.await(PRIME_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            // A second Wi-Fi network (station plus the device's own hotspot) follows within milliseconds.
+            Thread.sleep(SETTLE_MS)
+        }
+    }
+
+    private const val PRIME_MS = 1_500L
+    private const val SETTLE_MS = 200L
 
     private fun isLocalOnly(caps: NetworkCapabilities): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
@@ -146,6 +162,7 @@ private object WifiTracker {
 
             override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
                 lp.interfaceName?.let { ifaces[network] = it }
+                primed.countDown()
             }
 
             override fun onLost(network: Network) {
@@ -153,6 +170,7 @@ private object WifiTracker {
                 localOnly.remove(network)
             }
         })
+        awaitFirstReport()
         registered = true
     }
 }
