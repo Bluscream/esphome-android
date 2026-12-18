@@ -1,0 +1,127 @@
+package io.esphome.app.settings
+
+import android.Manifest
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.net.Uri
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import io.esphome.app.esphome.NoiseInitiator
+import io.esphome.app.esphome.ProtocolException
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import kotlin.concurrent.thread
+
+/** Checks shared by the settings form and ADB provisioning, so neither can store values that cannot work. */
+object SettingsCheck {
+    private const val MIN_WPA2_LEN = 8
+    private const val MAX_WPA2_LEN = 63
+
+    /** Returns what is wrong with the values, or null. Blank means "not set" and is always accepted. */
+    fun problem(apiKey: String, password: String): String? {
+        if (apiKey.isNotBlank()) {
+            try {
+                NoiseInitiator.decodePsk(apiKey)
+            } catch (e: ProtocolException) {
+                // decodePsk's messages describe the shape of the key (length, base64), never its content.
+                return e.message
+            }
+        }
+        if (password.isNotEmpty() && password.length !in MIN_WPA2_LEN..MAX_WPA2_LEN) {
+            return "The hotspot password must be $MIN_WPA2_LEN to $MAX_WPA2_LEN characters."
+        }
+        return null
+    }
+}
+
+/**
+ * Lets settings be pushed over ADB without touching the UI. Secrets go as JSON over stdin, which adbd does not log
+ * (it logs `content call` arguments verbatim, so the key and password must never be passed as extras):
+ *
+ *   adb shell content write --uri content://io.esphome.app.provision/config < settings.json
+ *     settings.json: {"ssid":"blu-tablet","password":"…","api_key":"…","keep_hotspot":true}
+ *
+ * Non-secret switches can still use `content call … --method set --extra keep_hotspot:b:true`.
+ *
+ * The provider is guarded by WRITE_SECURE_SETTINGS (manifest and code), which the ADB shell holds and normal apps
+ * cannot obtain. Absent keys keep their current value; refused values store nothing. The outcome is logged under
+ * `ESPHomeProvision` without any secret.
+ */
+class ProvisioningProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+        require(method == "set") { "unknown method '$method'" }
+        val ctx = checkedContext()
+        val e = extras ?: Bundle()
+        if (e.containsKey("password") || e.containsKey("api_key")) {
+            return Bundle().apply { putString("result", "refused: send secrets with `content write` (adbd logs call extras)") }
+        }
+        val values = e.keySet().associateWith { k -> if (k in BOOLEANS) e.getBoolean(k) else e.getString(k) }
+        return Bundle().apply { putString("result", apply(ctx, values)) }
+    }
+
+    /** `content write` streams the JSON settings into the pipe returned here. */
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val ctx = checkedContext()
+        require(mode.contains('w')) { "write only" }
+        val (read, write) = ParcelFileDescriptor.createPipe()
+        thread(name = "provision") {
+            val result = try {
+                val text = ParcelFileDescriptor.AutoCloseInputStream(read).bufferedReader().readText()
+                val json = JSONObject(text)
+                apply(ctx, json.keys().asSequence().associateWith { k -> json.get(k) })
+            } catch (e: org.json.JSONException) {
+                "refused: not a JSON object (${e.message})"
+            } catch (e: java.io.IOException) {
+                "refused: ${e.message}"
+            }
+            Log.i(TAG, "provisioning: $result")
+        }
+        return write
+    }
+
+    private fun checkedContext(): Context {
+        val ctx = context ?: error("no context")
+        // The manifest already keeps other apps out; checked again so the guarantee does not hinge on one attribute.
+        ctx.enforceCallingPermission(Manifest.permission.WRITE_SECURE_SETTINGS, "provisioning is for ADB only")
+        return ctx
+    }
+
+    /** Applies the given keys (strings or booleans) to the settings; returns "saved" or why nothing was stored. */
+    private fun apply(ctx: Context, v: Map<String, Any?>): String = runBlocking {
+        val settings = AppSettings(ctx)
+        val c = settings.current()
+        fun str(k: String, current: String) = (v[k] as? String) ?: current
+        fun bool(k: String, current: Boolean) = (v[k] as? Boolean) ?: current
+        val apiKey = str("api_key", c.apiKey)
+        val password = str("password", c.password)
+        SettingsCheck.problem(apiKey, password)?.let { return@runBlocking "refused: $it" }
+        settings.save(
+            c.copy(
+                ssid = str("ssid", c.ssid),
+                password = password,
+                deviceName = str("device", c.deviceName),
+                apiKey = apiKey,
+                manualAddress = str("address", c.manualAddress),
+                keepHotspot = bool("keep_hotspot", c.keepHotspot),
+                logsTab = bool("logs_tab", c.logsTab),
+            ),
+        )
+        "saved"
+    }
+
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor? = null
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, args: Array<out String>?): Int = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?): Int = 0
+
+    private companion object {
+        const val TAG = "ESPHomeProvision"
+        val BOOLEANS = setOf("keep_hotspot", "logs_tab")
+    }
+}

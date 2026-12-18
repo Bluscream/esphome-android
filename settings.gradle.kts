@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "suitcase-guard"
+rootProject.name = "esphome-android"
 include(":app")

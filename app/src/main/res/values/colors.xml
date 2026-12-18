@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ESPHome brand colours (esphome-docs logo). -->
+    <color name="esphome_blue">#FF18BCF2</color>
+    <color name="ic_launcher_background">#FFFFFFFF</color>
+</resources>

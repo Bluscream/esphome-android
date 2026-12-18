@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Full gate for Suitcase Guard, run inside the `build-box` distrobox:
+# Full gate for ESPHome for Android, run inside the `build-box` distrobox:
 #   unit tests -> Android lint (warnings are errors) -> debug + release APKs -> file size limit.
 # Usage: scripts/build.sh [extra gradle args]   (e.g. -Plive for the live device test)
 set -euo pipefail

@@ -4,14 +4,14 @@ plugins {
 }
 
 android {
-    namespace = "dev.bluscream.suitcase"
+    namespace = "io.esphome.app"
     // Compose material3 1.5 requires compiling against API 37; the installed platform is 37.2.
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
-        applicationId = "dev.bluscream.suitcase"
+        applicationId = "io.esphome.app"
         minSdk = 30 // `cmd wifi start-softap` exists from Android 11
         targetSdk = 37
         versionCode = 1
