@@ -38,8 +38,11 @@ class Hotspot(private val context: Context) {
      * user builds allow only when Shizuku runs as root.
      */
     fun start(ssid: String, password: String): HotspotResult {
-        require(ssid.isNotBlank()) { "SSID is empty" }
-        require(password.length >= MIN_WPA2_LEN) { "WPA2 password needs at least 8 characters" }
+        // Reported, not thrown: this is reached from a button and from the guard's keep-alive loop.
+        if (ssid.isBlank()) return HotspotResult(false, "Set a hotspot SSID in Settings first.")
+        if (password.length !in MIN_WPA2_LEN..MAX_WPA2_LEN) {
+            return HotspotResult(false, "The hotspot password must be $MIN_WPA2_LEN to $MAX_WPA2_LEN characters.")
+        }
         val tetherError = tethering { ShizukuTethering.start(ssid, password) }
         if (tetherError == null) return HotspotResult(true, "Hotspot started (tethering)")
         val q = ShizukuShell::quote
@@ -63,12 +66,11 @@ class Hotspot(private val context: Context) {
     } catch (e: ReflectiveOperationException) {
         Log.w(TAG, "tethering call failed", e)
         (e.cause ?: e).message ?: e.javaClass.simpleName
-    } catch (e: IllegalStateException) {
+    } catch (e: RuntimeException) {
+        // Hidden APIs called by reflection through a remote binder: a missing service, a refused call, a changed
+        // signature or a dead Shizuku all end up here, and each just means "tethering did not work".
         Log.w(TAG, "tethering unavailable", e)
-        e.message
-    } catch (e: SecurityException) {
-        Log.w(TAG, "tethering refused", e)
-        e.message
+        e.message ?: e.javaClass.simpleName
     }
 
     private fun stationInterfaces(): Set<String> = WifiTracker.interfaces(context)
@@ -92,16 +94,22 @@ class Hotspot(private val context: Context) {
         return visibleInterfaces()
     }
 
-    private fun visibleInterfaces(): List<LocalNet> =
-        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { nif ->
+    private fun visibleInterfaces(): List<LocalNet> = try {
+        // Null when the device has no interfaces at all.
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().filter { it.isUp && !it.isLoopback }.flatMap { nif ->
             nif.interfaceAddresses.mapNotNull { a ->
                 (a.address as? Inet4Address)?.let { LocalNet(nif.name, it, a.networkPrefixLength.toInt()) }
             }
         }
+    } catch (e: java.net.SocketException) {
+        Log.w(TAG, "cannot list network interfaces", e)
+        emptyList()
+    }
 
     private companion object {
         const val TAG = "SuitcaseHotspot"
         const val MIN_WPA2_LEN = 8
+        const val MAX_WPA2_LEN = 63
         val HOTSPOT_IFACE = Regex("^(ap|swlan|softap|wlan)\\d+$")
     }
 }
