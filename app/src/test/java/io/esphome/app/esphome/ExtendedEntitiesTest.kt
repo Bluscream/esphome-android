@@ -43,7 +43,36 @@ class ExtendedEntitiesTest {
         assertEquals(99, ExtendedEntities.command(EntityKind.TEXT, KEY, "set", mapOf("value" to "hi"))!!.first)
     }
 
-    /** Climate modes arrive as a packed repeated enum; decoding them needs the packed path. */
+    /**
+     * Regression: the firmware writes repeated enums unpacked, one tag per element (api_pb2.cpp encodes
+     * supported_modes with encode_uint32_force in a loop). Only the last mode and preset used to survive.
+     */
+    @Test
+    fun climateUnpackedModesAndPresets() {
+        // field 7 (modes) as tag 0x38 + value, three times; field 16 (presets) as tag 0x80 0x01 + value, twice.
+        val bytes = ProtoWriter().fixed32(2, KEY).string(3, "Thermostat").toByteArray() +
+            byteArrayOf(0x38, 0, 0x38, 3, 0x38, 6, 0x80.toByte(), 1, 1, 0x80.toByte(), 1, 5)
+        val e = Messages.entity(46, bytes)!!
+        assertEquals(listOf("off", "heat", "auto"), e.modes)
+        assertEquals(listOf("home", "eco"), e.options)
+    }
+
+    @Test
+    fun climateTwoPointFromFeatureFlags() {
+        assertTrue("two_point" in list(46, ProtoWriter().uint(27, 4)).features)
+        assertTrue("two_point" in list(46, ProtoWriter().uint(27, 2)).features)
+        assertTrue("two_point" !in list(46, ProtoWriter().uint(27, 1)).features)
+    }
+
+    /** Regression: an infinite value threw NumberFormatException on the reader thread and ended the session. */
+    @Test
+    fun nonFiniteNumbersDecode() {
+        assertEquals("inf", state(50, ProtoWriter().float(2, Float.POSITIVE_INFINITY))["value"])
+        assertEquals("-inf", ExtendedEntities.num(Float.NEGATIVE_INFINITY))
+        assertEquals("nan", state(50, ProtoWriter().float(2, Float.NaN))["value"])
+    }
+
+    /** The packed form (what standard proto3 encoders send) stays supported. */
     @Test
     fun climatePackedModes() {
         // field 7, wire type 2, length 3, values off(0) heat(3) auto(6)

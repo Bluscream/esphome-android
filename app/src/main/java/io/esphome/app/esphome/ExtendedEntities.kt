@@ -66,7 +66,8 @@ object ExtendedEntities {
     private val LOCK_STATES = listOf("none", "locked", "unlocked", "jammed", "locking", "unlocking", "opening", "open")
     private val OPERATIONS = listOf("idle", "opening", "closing")
     private const val FEATURE_CURRENT_TEMPERATURE = 1L
-    private const val FEATURE_TWO_POINT = 2L
+    // CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE (bit 1) or CLIMATE_REQUIRES_TWO_POINT_TARGET_TEMPERATURE (bit 2).
+    private const val FEATURE_TWO_POINT = 6L
 
     /** Recognised list message: its kind, the field of entity_category, and how to add kind-specific details. */
     fun entity(type: Int, f: ProtoFields): Triple<EntityKind, Int, (EntityInfo) -> EntityInfo>? = when (type) {
@@ -230,8 +231,13 @@ object ExtendedEntities {
 
     private fun op(v: Long) = OPERATIONS.getOrElse(v.toInt()) { "idle" }
 
-    /** Compact decimal: "21.5", "1", no trailing zeros, "nan" kept for missing readings. */
-    fun num(v: Float): String = if (v.isNaN()) "nan" else java.math.BigDecimal(v.toString()).stripTrailingZeros().toPlainString()
+    /** Compact decimal: "21.5", "1", no trailing zeros; "nan" for missing readings, "inf"/"-inf" for infinities. */
+    fun num(v: Float): String = when {
+        v.isNaN() -> "nan"
+        // BigDecimal has no infinity and would throw, ending the session of a device that reports one.
+        v.isInfinite() -> if (v > 0f) "inf" else "-inf"
+        else -> java.math.BigDecimal(v.toString()).stripTrailingZeros().toPlainString()
+    }
 
     private val LOCK_COMMANDS = mapOf("unlock" to 0L, "lock" to 1L, "open" to 2L)
     private val UPDATE_COMMANDS = mapOf("install" to 1L, "check" to 2L)

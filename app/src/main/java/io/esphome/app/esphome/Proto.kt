@@ -55,9 +55,9 @@ class ProtoWriter {
     }
 }
 
-/** Parsed protobuf message: the last value wins for scalars, every value is kept for repeated length-delimited fields. */
+/** Parsed protobuf message: the last value wins for scalars, every value is kept for repeated fields. */
 class ProtoFields(bytes: ByteArray) {
-    private val varints = HashMap<Int, Long>()
+    private val varints = HashMap<Int, MutableList<Long>>()
     private val fixed32s = HashMap<Int, Int>()
     private val lengths = HashMap<Int, MutableList<ByteArray>>()
 
@@ -79,7 +79,7 @@ class ProtoFields(bytes: ByteArray) {
             val key = varint()
             val field = (key ushr 3).toInt()
             when ((key and 7).toInt()) {
-                WIRE_VARINT -> varints[field] = varint()
+                WIRE_VARINT -> varints.getOrPut(field) { mutableListOf() }.add(varint())
                 WIRE_FIXED64 -> pos = skip(pos, 8, bytes.size)
                 WIRE_LEN -> {
                     val len = varint().toInt()
@@ -99,19 +99,19 @@ class ProtoFields(bytes: ByteArray) {
         }
     }
 
-    fun uint(field: Int): Long = varints[field] ?: 0L
+    fun uint(field: Int): Long = varints[field]?.last() ?: 0L
     fun bool(field: Int): Boolean = uint(field) != 0L
     fun fixed32(field: Int): Int = fixed32s[field] ?: 0
     fun float(field: Int): Float = Float.fromBits(fixed32(field))
     fun string(field: Int): String = lengths[field]?.lastOrNull()?.decodeToString() ?: ""
     fun strings(field: Int): List<String> = lengths[field]?.map { it.decodeToString() } ?: emptyList()
 
-    /** A repeated enum/varint field: packed (proto3 default) or, if sent unpacked, the last value. */
-    fun varintList(field: Int): List<Long> {
-        val packed = lengths[field]?.flatMap { decodePacked(it) }
-        if (!packed.isNullOrEmpty()) return packed
-        return varints[field]?.let { listOf(it) } ?: emptyList()
-    }
+    /**
+     * A repeated enum/varint field. ESPHome firmware writes one tag per element (unpacked); the packed form, which
+     * standard proto3 encoders produce, is accepted as well.
+     */
+    fun varintList(field: Int): List<Long> =
+        lengths[field].orEmpty().flatMap { decodePacked(it) } + varints[field].orEmpty()
 
     private fun decodePacked(bytes: ByteArray): List<Long> {
         val out = mutableListOf<Long>()
