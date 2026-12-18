@@ -57,7 +57,7 @@ class ProvisioningProvider : ContentProvider() {
         require(method == "set") { "unknown method '$method'" }
         val ctx = checkedContext()
         val e = extras ?: Bundle()
-        if (e.containsKey("password") || e.containsKey("api_key")) {
+        if (e.containsKey("password") || e.containsKey("api_key") || e.containsKey("ota_password")) {
             return Bundle().apply { putString("result", "refused: send secrets with `content write` (adbd logs call extras)") }
         }
         val values = e.keySet().associateWith { k -> if (k in BOOLEANS) e.getBoolean(k) else e.getString(k) }
@@ -109,6 +109,7 @@ class ProvisioningProvider : ContentProvider() {
                 manualAddress = str("address", c.manualAddress),
                 keepHotspot = bool("keep_hotspot", c.keepHotspot),
                 logsTab = bool("logs_tab", c.logsTab),
+                otaPassword = str("ota_password", c.otaPassword),
                 // Minutes from now, for unattended tests on devices that lose ADB while the hotspot runs.
                 hotspotUntil = (v["hotspot_minutes"] as? Number)?.let { System.currentTimeMillis() + it.toLong() * MINUTE_MS }
                     ?: (v["hotspot_minutes"] as? String)?.toLongOrNull()?.let { System.currentTimeMillis() + it * MINUTE_MS }

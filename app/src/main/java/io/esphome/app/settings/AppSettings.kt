@@ -30,6 +30,8 @@ data class Config(
     val logsTab: Boolean = false,
     /** Epoch millis after which the hotspot is stopped and keep-alive switched off; 0 = keep it forever. */
     val hotspotUntil: Long = 0,
+    /** Default OTA password (`ota: password:`), offered when uploading firmware. */
+    val otaPassword: String = "",
 ) {
     /** The default API key is all the service needs; devices that refuse it get their own key. */
     val complete: Boolean get() = apiKey.isNotBlank()
@@ -55,6 +57,7 @@ class AppSettings(private val context: Context) {
             manualAddress = p[MANUAL_ADDRESS] ?: "",
             logsTab = p[LOGS_TAB] ?: false,
             hotspotUntil = p[HOTSPOT_UNTIL] ?: 0L,
+            otaPassword = p[OTA_PASSWORD] ?: "",
         )
     }
 
@@ -71,6 +74,7 @@ class AppSettings(private val context: Context) {
             p[MANUAL_ADDRESS] = c.manualAddress.trim()
             p[LOGS_TAB] = c.logsTab
             p[HOTSPOT_UNTIL] = c.hotspotUntil
+            p[OTA_PASSWORD] = c.otaPassword
         }
     }
 
@@ -94,5 +98,6 @@ class AppSettings(private val context: Context) {
         val MANUAL_ADDRESS = stringPreferencesKey("manual_address")
         val LOGS_TAB = booleanPreferencesKey("logs_tab")
         val HOTSPOT_UNTIL = longPreferencesKey("hotspot_until")
+        val OTA_PASSWORD = stringPreferencesKey("ota_password")
     }
 }

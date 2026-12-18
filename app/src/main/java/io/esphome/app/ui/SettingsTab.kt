@@ -46,6 +46,7 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
     var ssid by remember(initial.ssid) { mutableStateOf(initial.ssid) }
     val password = remember(initial.password) { TextFieldState(initial.password) }
     val key = remember(initial.apiKey) { TextFieldState(initial.apiKey) }
+    val ota = remember(initial.otaPassword) { TextFieldState(initial.otaPassword) }
     var keep by remember(initial.keepHotspot) { mutableStateOf(initial.keepHotspot) }
     var address by remember(initial.manualAddress) { mutableStateOf(initial.manualAddress) }
     var saved by remember { mutableStateOf(false) }
@@ -63,6 +64,7 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
             label = { Text("Fixed address (optional, host[:port])") }, singleLine = true,
         )
         LabeledSwitch("Keep hotspot running (Shizuku)", keep) { keep = it; saved = false }
+        OutlinedSecureTextField(ota, Modifier.fillMaxWidth(), label = { Text("Default OTA password") })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 problem = SettingsCheck.problem(key.text.toString(), password.text.toString())
@@ -70,7 +72,7 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
                 if (saved) {
                     onSave(
                         initial.copy(
-                            ssid = ssid, password = password.text.toString(), 
+                            ssid = ssid, password = password.text.toString(), otaPassword = ota.text.toString(),
                             apiKey = key.text.toString(), keepHotspot = keep, manualAddress = address,
                         ),
                     )

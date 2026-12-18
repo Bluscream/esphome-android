@@ -69,7 +69,7 @@ import java.util.Locale
 
 /** One device: a compact info header, then its entities as Home-Assistant-style rows with quick actions. */
 @Composable
-fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand>) {
+fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand>, otaPassword: String = "") {
     val online = isOnline(status, device)
     val pending = queue.filter { it.device == device.name }
     val alerts by Repository.alerts.collectAsState()
@@ -90,6 +90,7 @@ fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand
     EntityGroup("Controls", controls, device, pending, hasAlert) { open = it.key }
     EntityGroup("Sensors", readings, device, pending, hasAlert) { open = it.key }
     EntityGroup("Diagnostic", diagnostic, device, pending, hasAlert) { open = it.key }
+    FirmwareUpdate(device, online, otaPassword)
     open?.let { key ->
         device.entities[key]?.let { e -> EntitySheet(device, e, online, pending) { open = null } }
     }
