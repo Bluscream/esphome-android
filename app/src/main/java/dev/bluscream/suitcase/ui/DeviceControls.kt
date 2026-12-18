@@ -1,6 +1,8 @@
 package dev.bluscream.suitcase.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -154,7 +156,13 @@ private fun WebButton(device: KnownDevice, live: Boolean) {
     val context = LocalContext.current
     if (!live || device.webPort == 0 || device.lastIp.isBlank() || device.foundVia == "manual address") return
     val url = if (device.webPort == HTTP_PORT) "http://${device.lastIp}/" else "http://${device.lastIp}:${device.webPort}/"
-    OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }) { Text("Open web interface") }
+    OutlinedButton(onClick = {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "No browser is installed to open $url.", Toast.LENGTH_LONG).show()
+        }
+    }) { Text("Open web interface") }
 }
 
 @Composable

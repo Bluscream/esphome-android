@@ -27,6 +27,7 @@ import dev.bluscream.suitcase.hotspot.Hotspot
 import dev.bluscream.suitcase.hotspot.ShizukuShell
 import dev.bluscream.suitcase.hotspot.ShizukuStatus
 import dev.bluscream.suitcase.service.Link
+import dev.bluscream.suitcase.service.Notifier
 import dev.bluscream.suitcase.service.Status
 import dev.bluscream.suitcase.settings.Config
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +56,17 @@ fun HomeTab(
 
 @Composable
 private fun GuardCard(status: Status, config: Config, onGuardChange: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    // Re-checked whenever the status changes, so the warning clears soon after the permission is granted.
+    val alarmsEnabled by produceState(true, status) { value = Notifier.alarmsEnabled(context) }
     Section("Guard") {
+        if (!alarmsEnabled) {
+            Text(
+                "Notifications are off for this app or its alarm channel: an alarm would not reach you.",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(linkLabel(status.link), fontWeight = FontWeight.Bold, color = linkColor(status.link))
