@@ -90,6 +90,7 @@ fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand
     EntityGroup("Controls", controls, device, pending, hasAlert) { open = it.key }
     EntityGroup("Sensors", readings, device, pending, hasAlert) { open = it.key }
     EntityGroup("Diagnostic", diagnostic, device, pending, hasAlert) { open = it.key }
+    DeviceLog(device.name)
     FirmwareUpdate(device, online, otaPassword)
     open?.let { key ->
         device.entities[key]?.let { e -> EntitySheet(device, e, online, pending) { open = null } }

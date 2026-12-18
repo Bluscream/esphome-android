@@ -12,6 +12,7 @@ import io.esphome.app.data.AlertEngine
 import io.esphome.app.data.Commands
 import io.esphome.app.data.Repository
 import io.esphome.app.discovery.DeviceFinder
+import io.esphome.app.logs.DeviceLogs
 import io.esphome.app.discovery.Found
 import io.esphome.app.discovery.SearchPolicy
 import io.esphome.app.esphome.EspHomeClient
@@ -257,7 +258,10 @@ class GuardService : Service() {
         val client = EspHomeClient(
             host, psk, "ESPHome (${android.os.Build.MODEL})", found.port,
             log = { msg -> Log.d("ESPHomeApi", "$name: $msg") },
-            deviceLog = { level, text -> Log.println(logPriority(level), deviceTag, text) },
+            deviceLog = { level, text ->
+                Log.println(logPriority(level), deviceTag, text)
+                DeviceLogs.add(name, text)
+            },
             // Straight from the reader, not through the conflated flows below: a pulse shorter than one pass of the
             // mirror would otherwise never reach the alert engine.
             onStates = { entities, states ->
