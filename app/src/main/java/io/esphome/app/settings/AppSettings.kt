@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,8 @@ data class Config(
     val manualAddress: String = "",
     /** Shows the Logs tab (logcat filtered to the app, its devices, hotspot and Wi-Fi). */
     val logsTab: Boolean = false,
+    /** Epoch millis after which the hotspot is stopped and keep-alive switched off; 0 = keep it forever. */
+    val hotspotUntil: Long = 0,
 ) {
     val complete: Boolean get() = deviceName.isNotBlank() && apiKey.isNotBlank()
 
@@ -50,6 +53,7 @@ class AppSettings(private val context: Context) {
             serviceEnabled = p[SERVICE_ENABLED] ?: false,
             manualAddress = p[MANUAL_ADDRESS] ?: "",
             logsTab = p[LOGS_TAB] ?: false,
+            hotspotUntil = p[HOTSPOT_UNTIL] ?: 0L,
         )
     }
 
@@ -65,6 +69,7 @@ class AppSettings(private val context: Context) {
             p[SERVICE_ENABLED] = c.serviceEnabled
             p[MANUAL_ADDRESS] = c.manualAddress.trim()
             p[LOGS_TAB] = c.logsTab
+            p[HOTSPOT_UNTIL] = c.hotspotUntil
         }
     }
 
@@ -87,5 +92,6 @@ class AppSettings(private val context: Context) {
         val SERVICE_ENABLED = booleanPreferencesKey("service_enabled")
         val MANUAL_ADDRESS = stringPreferencesKey("manual_address")
         val LOGS_TAB = booleanPreferencesKey("logs_tab")
+        val HOTSPOT_UNTIL = longPreferencesKey("hotspot_until")
     }
 }

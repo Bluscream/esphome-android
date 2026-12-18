@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import io.esphome.app.data.AlertEngine
 import io.esphome.app.data.Commands
 import io.esphome.app.data.Repository
 import io.esphome.app.discovery.DeviceFinder
@@ -126,6 +127,13 @@ class GuardService : Service() {
         var downChecks = 0
         while (true) {
             try {
+                if (config.hotspotUntil > 0 && System.currentTimeMillis() >= config.hotspotUntil) {
+                    // Timed hotspot over: stop it and keep-alive. The settings change restarts this loop.
+                    Log.i(TAG, "hotspot time is up, stopping it")
+                    Log.i(TAG, "hotspot stop: ${hotspot.stop().message}")
+                    settings.save(config.copy(keepHotspot = false, hotspotUntil = 0))
+                    return
+                }
                 val up = checkHotspot(probes)
                 if (up) {
                     downChecks = 0
@@ -172,7 +180,7 @@ class GuardService : Service() {
             setLink(Link.NEEDS_SETUP, e.message ?: "Invalid API key")
             return
         }
-        val watcher = AlarmWatcher()
+        val watcher = AlertEngine()
         var wasConnected = false
         var searches = 0
 
@@ -223,7 +231,7 @@ class GuardService : Service() {
     }
 
     /** Runs one session; returns the error that ended it, or null for a clean disconnect. */
-    private suspend fun session(config: Config, psk: ByteArray, found: Found, watcher: AlarmWatcher, onReady: () -> Unit): Exception? {
+    private suspend fun session(config: Config, psk: ByteArray, found: Found, watcher: AlertEngine, onReady: () -> Unit): Exception? {
         val host = found.host
         val deviceTag = "ESP/${config.deviceName}".take(MAX_TAG)
         val client = EspHomeClient(
@@ -232,7 +240,10 @@ class GuardService : Service() {
             deviceLog = { level, text -> Log.println(logPriority(level), deviceTag, text) },
             // Straight from the reader, not through the conflated flows below: a shock pulse shorter than one
             // pass of the mirror would otherwise never reach the watcher.
-            onStates = { entities, states -> watcher.update(entities, states).forEach { notifier.alarm(it) } },
+            onStates = { entities, states ->
+                val rules = Repository.alerts.value.filter { it.device == config.deviceName }
+                watcher.update(rules, entities, states).forEach { notifier.alert(it) }
+            },
         )
         GuardState.client = client
         return try {
@@ -247,6 +258,7 @@ class GuardService : Service() {
                                 recorded = true
                                 Repository.sessionDevice(device, host, found.via)
                                 Repository.sessionEntities(device.name, entities)
+                                Repository.initAlerts(device.name, entities.values)
                                 Commands.flush(device.name, client)
                             }
                             Repository.sessionStates(device.name, states)

@@ -25,6 +25,9 @@ object Repository {
     private val _queue = MutableStateFlow<List<PendingCommand>>(emptyList())
     val devices: StateFlow<Map<String, KnownDevice>> = _devices.asStateFlow()
     val queue: StateFlow<List<PendingCommand>> = _queue.asStateFlow()
+    private val _alerts = MutableStateFlow<List<AlertRule>>(emptyList())
+    val alerts: StateFlow<List<AlertRule>> = _alerts.asStateFlow()
+    @Volatile private var alertsInitialized: Set<String> = emptySet()
 
     @Volatile private var dir: File? = null
     @Volatile private var lastStateSave = 0L
@@ -36,6 +39,9 @@ object Repository {
         dir = d
         _devices.value = JsonCodec.devices(read(File(d, DEVICES))).associateBy { it.name }
         _queue.value = JsonCodec.queue(read(File(d, QUEUE)))
+        val (rules, init) = JsonCodec.alerts(read(File(d, ALERTS)).ifBlank { "{}" })
+        _alerts.value = rules
+        alertsInitialized = init
         Log.i(TAG, "loaded ${_devices.value.size} devices, ${_queue.value.size} queued commands")
     }
 
@@ -93,6 +99,26 @@ object Repository {
 
     fun flushState() = saveDevices()
 
+    /** Sets (or with null, removes) the rule for one entity. */
+    fun setAlert(device: String, objectId: String, rule: AlertRule?) {
+        _alerts.update { all -> all.filterNot { it.device == device && it.objectId == objectId } + listOfNotNull(rule) }
+        saveAlerts()
+    }
+
+    fun alertFor(device: String, objectId: String): AlertRule? =
+        _alerts.value.firstOrNull { it.device == device && it.objectId == objectId }
+
+    /** Gives a device its default rules the first time its entities are known; never again after that. */
+    @Synchronized
+    fun initAlerts(device: String, entities: Collection<EntityInfo>) {
+        if (device in alertsInitialized) return
+        alertsInitialized = alertsInitialized + device
+        _alerts.update { it + DefaultAlerts.forDevice(device, entities).filterNot { d -> it.any { r -> r.device == d.device && r.objectId == d.objectId } } }
+        saveAlerts()
+    }
+
+    private fun saveAlerts() = write(ALERTS) { JsonCodec.alerts(_alerts.value, alertsInitialized) }
+
     private fun edit(name: String, change: (KnownDevice) -> KnownDevice) {
         _devices.update { all -> all + (name to change(all[name] ?: KnownDevice(name))) }
         saveDevices()
@@ -132,4 +158,5 @@ object Repository {
 
     private const val DEVICES = "devices.json"
     private const val QUEUE = "queue.json"
+    private const val ALERTS = "alerts.json"
 }

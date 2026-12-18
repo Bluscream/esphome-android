@@ -109,6 +109,10 @@ class ProvisioningProvider : ContentProvider() {
                 manualAddress = str("address", c.manualAddress),
                 keepHotspot = bool("keep_hotspot", c.keepHotspot),
                 logsTab = bool("logs_tab", c.logsTab),
+                // Minutes from now, for unattended tests on devices that lose ADB while the hotspot runs.
+                hotspotUntil = (v["hotspot_minutes"] as? Number)?.let { System.currentTimeMillis() + it.toLong() * MINUTE_MS }
+                    ?: (v["hotspot_minutes"] as? String)?.toLongOrNull()?.let { System.currentTimeMillis() + it * MINUTE_MS }
+                    ?: c.hotspotUntil,
             ),
         )
         "saved"
@@ -122,6 +126,7 @@ class ProvisioningProvider : ContentProvider() {
 
     private companion object {
         const val TAG = "ESPHomeProvision"
+        const val MINUTE_MS = 60_000L
         val BOOLEANS = setOf("keep_hotspot", "logs_tab")
     }
 }

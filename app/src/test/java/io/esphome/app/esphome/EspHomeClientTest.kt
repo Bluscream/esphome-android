@@ -1,6 +1,7 @@
 package io.esphome.app.esphome
 
-import io.esphome.app.service.AlarmWatcher
+import io.esphome.app.data.AlertEngine
+import io.esphome.app.data.DefaultAlerts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -53,15 +54,19 @@ class EspHomeClientTest {
             MsgType.BINARY_SENSOR_STATE to state(SHOCK, true),
             MsgType.BINARY_SENSOR_STATE to state(SHOCK, false),
         )
-        val watcher = AlarmWatcher()
+        val watcher = AlertEngine()
         val alarms = Collections.synchronizedList(mutableListOf<String>())
         suitcase(burst).use { device ->
             val client = EspHomeClient(
                 "127.0.0.1", psk, "test", device.port,
-                onStates = { entities, states -> alarms += watcher.update(entities, states) },
+                onStates = { entities, states ->
+                    val rules = DefaultAlerts.forDevice("esphome-suitcase", entities.values)
+                    alarms += watcher.update(rules, entities, states).map { it.rule.objectId }
+                },
             )
             runBlocking { withTimeout(TIMEOUT_MS) { client.run("esphome-suitcase") } }
-            assertEquals(listOf("Shock detected"), alarms.toList())
+            assertEquals(1, alarms.size)
+            assert(alarms.single().contains("shock")) { "expected the shock rule, got $alarms" }
             // The flow, by contrast, only keeps the end of the pulse.
             assertEquals(EntityState.Binary(SHOCK, on = false, missing = false), client.states.value[SHOCK])
             assertEquals("esphome-suitcase", client.device.value?.name)

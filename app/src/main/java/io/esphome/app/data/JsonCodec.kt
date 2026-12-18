@@ -17,6 +17,33 @@ object JsonCodec {
 
     fun queue(json: String): List<PendingCommand> = array(json).mapNotNull { runCatchingJson { command(it) } }
 
+    /** Alert rules plus the devices whose rules were already set up (so defaults are applied only once). */
+    fun alerts(rules: List<AlertRule>, initialized: Set<String>): String = JSONObject()
+        .put("initialized", JSONArray(initialized.sorted()))
+        .put("rules", JSONArray(rules.map { rule(it) }))
+        .toString()
+
+    fun alerts(json: String): Pair<List<AlertRule>, Set<String>> {
+        val o = runCatchingJson { JSONObject(json) } ?: return emptyList<AlertRule>() to emptySet()
+        val rules = o.optJSONArray("rules").objects().mapNotNull { runCatchingJson { rule(it) } }
+        val init = o.optJSONArray("initialized")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
+        return rules to init
+    }
+
+    private fun rule(r: AlertRule) = JSONObject()
+        .put("device", r.device).put("objectId", r.objectId).put("trigger", r.trigger.name)
+        .put("threshold", r.threshold.toDouble()).put("alarm", r.alarm)
+        .apply { r.onlyWhile?.let { put("onlyWhile", it) } }
+
+    private fun rule(o: JSONObject) = AlertRule(
+        device = o.getString("device"),
+        objectId = o.getString("objectId"),
+        trigger = AlertTrigger.valueOf(o.getString("trigger")),
+        threshold = o.optDouble("threshold", 0.0).toFloat(),
+        onlyWhile = if (o.has("onlyWhile")) o.getString("onlyWhile") else null,
+        alarm = o.optBoolean("alarm"),
+    )
+
     private fun device(d: KnownDevice) = JSONObject()
         .put("name", d.name).put("friendlyName", d.friendlyName).put("mac", d.mac).put("model", d.model)
         .put("version", d.version).put("lastIp", d.lastIp).put("lastSeen", d.lastSeen).put("webPort", d.webPort)

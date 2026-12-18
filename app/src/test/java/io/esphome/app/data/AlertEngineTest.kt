@@ -1,0 +1,92 @@
+package io.esphome.app.data
+
+import io.esphome.app.esphome.EntityInfo
+import io.esphome.app.esphome.EntityKind
+import io.esphome.app.esphome.EntityState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AlertEngineTest {
+    private val dev = "esphome-suitcase"
+    private val entities = mapOf(
+        1 to EntityInfo(1, EntityKind.SWITCH, "theft_alarm_armed", "Theft Alarm Armed", false),
+        2 to EntityInfo(2, EntityKind.SWITCH, "buzzer", "Buzzer", false),
+        3 to EntityInfo(3, EntityKind.BINARY_SENSOR, "esphome__suitcase__shock_sensor", "Shock Sensor", false),
+        4 to EntityInfo(4, EntityKind.SENSOR, "temperature", "Temperature", false, unit = "°C"),
+    )
+    private val rules = DefaultAlerts.forDevice(dev, entities.values)
+
+    private fun states(armed: Boolean, buzzer: Boolean, shock: Boolean) = mapOf(
+        1 to EntityState.Switch(1, armed),
+        2 to EntityState.Switch(2, buzzer),
+        3 to EntityState.Binary(3, shock, false),
+    )
+
+    @Test
+    fun defaultsReproduceTheSuitcaseAlarm() {
+        assertEquals(2, rules.size)
+        assertTrue(rules.all { it.alarm && it.onlyWhile == "theft_alarm_armed" && it.trigger == AlertTrigger.TURNS_ON })
+    }
+
+    @Test
+    fun firesOnShockWhileArmed() {
+        val e = AlertEngine()
+        assertEquals(0, e.update(rules, entities, states(armed = true, buzzer = false, shock = false)).size)
+        val events = e.update(rules, entities, states(armed = true, buzzer = false, shock = true))
+        assertEquals(listOf("Shock Sensor turned on"), events.map { it.text })
+    }
+
+    @Test
+    fun quietWhileDisarmed() {
+        val e = AlertEngine()
+        e.update(rules, entities, states(armed = false, buzzer = false, shock = false))
+        assertEquals(0, e.update(rules, entities, states(armed = false, buzzer = true, shock = true)).size)
+    }
+
+    @Test
+    fun firstSnapshotOnlyPrimes() {
+        assertEquals(0, AlertEngine().update(rules, entities, states(armed = true, buzzer = true, shock = true)).size)
+    }
+
+    /** Regression (from the audit): a change during a link gap must fire on the next session, once. */
+    @Test
+    fun changeDuringLinkGapFiresOnceAfterReconnect() {
+        val e = AlertEngine()
+        e.update(rules, entities, states(armed = true, buzzer = false, shock = false))
+        // New session: buzzer reported before the armed switch; held back, not swallowed.
+        assertEquals(0, e.update(rules, entities - 1, mapOf(2 to EntityState.Switch(2, true))).size)
+        assertEquals(1, e.update(rules, entities, states(armed = true, buzzer = true, shock = false)).size)
+        assertEquals(0, e.update(rules, entities, states(armed = true, buzzer = true, shock = false)).size)
+    }
+
+    @Test
+    fun thresholdCrossingFiresOnlyWhenCrossing() {
+        val rule = AlertRule(dev, "temperature", AlertTrigger.ABOVE, threshold = 30f)
+        val e = AlertEngine()
+        fun t(v: Float) = e.update(listOf(rule), entities, mapOf(4 to EntityState.Sensor(4, v, false))).size
+        assertEquals(0, t(25f))
+        assertEquals(0, t(29f))
+        assertEquals(1, t(31f))
+        assertEquals(0, t(35f))
+        assertEquals(0, t(28f))
+        assertEquals(1, t(32f))
+    }
+
+    @Test
+    fun anyChangeDescribesValues() {
+        val rule = AlertRule(dev, "temperature", AlertTrigger.ANY_CHANGE)
+        val e = AlertEngine()
+        e.update(listOf(rule), entities, mapOf(4 to EntityState.Sensor(4, 20f, false)))
+        val events = e.update(listOf(rule), entities, mapOf(4 to EntityState.Sensor(4, 21.5f, false)))
+        assertEquals(listOf("Temperature: 20.0 → 21.5 °C"), events.map { it.text })
+    }
+
+    @Test
+    fun turnsOffTrigger() {
+        val rule = AlertRule(dev, "buzzer", AlertTrigger.TURNS_OFF)
+        val e = AlertEngine()
+        e.update(listOf(rule), entities, mapOf(2 to EntityState.Switch(2, true)))
+        assertEquals(1, e.update(listOf(rule), entities, mapOf(2 to EntityState.Switch(2, false))).size)
+    }
+}

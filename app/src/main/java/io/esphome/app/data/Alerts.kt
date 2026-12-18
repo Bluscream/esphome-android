@@ -1,0 +1,119 @@
+package io.esphome.app.data
+
+import io.esphome.app.esphome.EntityInfo
+import io.esphome.app.esphome.EntityState
+
+/** When an entity's change should notify. */
+enum class AlertTrigger(val label: String) {
+    ANY_CHANGE("Any change"),
+    TURNS_ON("Turns on"),
+    TURNS_OFF("Turns off"),
+    ABOVE("Rises above"),
+    BELOW("Falls below"),
+}
+
+/**
+ * "Alert when state changes" for one entity. [onlyWhile] names a switch (object id) on the same device that must be
+ * on for the alert to fire, e.g. a "Theft Alarm Armed" switch. [alarm] rings insistently on the alarm channel; otherwise
+ * a normal notification is posted.
+ */
+data class AlertRule(
+    val device: String,
+    val objectId: String,
+    val trigger: AlertTrigger,
+    val threshold: Float = 0f,
+    val onlyWhile: String? = null,
+    val alarm: Boolean = false,
+)
+
+data class AlertEvent(val rule: AlertRule, val entityName: String, val text: String)
+
+object DefaultAlerts {
+    /** The suitcase's former built-in behaviour, applied once to a device that has these entities and no rules yet. */
+    fun forDevice(device: String, entities: Collection<EntityInfo>): List<AlertRule> {
+        val armed = entities.firstOrNull { it.objectId.contains("alarm_armed") }?.objectId ?: return emptyList()
+        return listOfNotNull(
+            entities.firstOrNull { it.objectId.contains("shock") }?.let {
+                AlertRule(device, it.objectId, AlertTrigger.TURNS_ON, onlyWhile = armed, alarm = true)
+            },
+            entities.firstOrNull { it.objectId == "buzzer" }?.let {
+                AlertRule(device, it.objectId, AlertTrigger.TURNS_ON, onlyWhile = armed, alarm = true)
+            },
+        )
+    }
+}
+
+/**
+ * Turns one device's state updates into alert events for its rules.
+ *
+ * The first value seen for an entity only primes it (starting next to an already-on sensor does not fire). Values are
+ * kept across reconnects, so a change that happened while the link was down fires on the first update of the new
+ * session, and one already reported does not fire again. A rule with [AlertRule.onlyWhile] is not judged until that
+ * switch has reported, so a change arriving before the switch in a fresh session is held back instead of dropped.
+ */
+class AlertEngine {
+    private val last = HashMap<String, String>()
+
+    @Synchronized
+    fun update(rules: List<AlertRule>, entities: Map<Int, EntityInfo>, states: Map<Int, EntityState>): List<AlertEvent> {
+        val byObject = entities.values.associateBy { it.objectId }
+        val events = mutableListOf<AlertEvent>()
+        val held = HashSet<String>()
+        for (rule in rules) {
+            val entity = byObject[rule.objectId] ?: continue
+            val state = states[entity.key] ?: continue
+            val condition = rule.onlyWhile?.let { id -> byObject[id]?.let { states[it.key] as? EntityState.Switch } }
+            if (rule.onlyWhile != null && condition == null) {
+                held += rule.objectId
+                continue
+            }
+            val value = valueOf(state) ?: continue
+            val previous = last[rule.objectId]
+            if (previous != null && previous != value && (condition?.on != false) && matches(rule, previous, value)) {
+                events += AlertEvent(rule, entity.name, describe(entity, previous, value))
+            }
+        }
+        // Remember every reported value (also of entities without rules, so a rule added later starts primed).
+        for ((key, state) in states) {
+            val id = entities[key]?.objectId ?: continue
+            // A held-back value must stay unseen, or the change it carries would be lost once the condition reports.
+            if (id in held) continue
+            valueOf(state)?.let { last[id] = it }
+        }
+        return events
+    }
+
+    private fun matches(rule: AlertRule, previous: String, value: String): Boolean = when (rule.trigger) {
+        AlertTrigger.ANY_CHANGE -> true
+        AlertTrigger.TURNS_ON -> value == ON
+        AlertTrigger.TURNS_OFF -> value == OFF
+        AlertTrigger.ABOVE -> crossed(previous, value) { p, v -> p <= rule.threshold && v > rule.threshold }
+        AlertTrigger.BELOW -> crossed(previous, value) { p, v -> p >= rule.threshold && v < rule.threshold }
+    }
+
+    private inline fun crossed(previous: String, value: String, test: (Float, Float) -> Boolean): Boolean {
+        val p = previous.toFloatOrNull() ?: return false
+        val v = value.toFloatOrNull() ?: return false
+        return test(p, v)
+    }
+
+    private fun describe(entity: EntityInfo, previous: String, value: String): String = when (value) {
+        ON -> "${entity.name} turned on"
+        OFF -> "${entity.name} turned off"
+        else -> "${entity.name}: $previous → $value${entity.unit.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""}"
+    }
+
+    /** Comparable string form of a state; null while it carries no value (missing). */
+    private fun valueOf(state: EntityState): String? = when (state) {
+        is EntityState.Binary -> if (state.missing) null else if (state.on) ON else OFF
+        is EntityState.Switch -> if (state.on) ON else OFF
+        is EntityState.Light -> if (state.on) ON else OFF
+        is EntityState.Sensor -> if (state.missing || state.value.isNaN()) null else state.value.toString()
+        is EntityState.Text -> if (state.missing) null else state.value
+    }
+
+    private companion object {
+        const val ON = "on"
+        const val OFF = "off"
+    }
+}

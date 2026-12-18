@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import io.esphome.app.R
+import io.esphome.app.data.AlertEvent
 import io.esphome.app.ui.MainActivity
 
 class Notifier(private val context: Context) {
@@ -25,7 +26,8 @@ class Notifier(private val context: Context) {
             listOf(
                 NotificationChannel(STATUS, "Guard status", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel(LINK, "Connection and hotspot", NotificationManager.IMPORTANCE_DEFAULT),
-                NotificationChannel(ALARM, "Theft alarm", NotificationManager.IMPORTANCE_HIGH).apply {
+                NotificationChannel(ALERT, "Entity alerts", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(ALARM, "Alarms", NotificationManager.IMPORTANCE_HIGH).apply {
                     setSound(alarmSound, alarmAudio)
                     enableVibration(true)
                     setBypassDnd(true)
@@ -37,6 +39,15 @@ class Notifier(private val context: Context) {
     fun status(text: String): Notification = builder(STATUS, "ESPHome", text).setOngoing(true).build()
 
     fun updateStatus(text: String) = post(STATUS_ID, status(text))
+
+    /** Posts an entity alert: alarms ring insistently on the alarm channel, others are a normal heads-up. */
+    fun alert(event: AlertEvent) {
+        if (event.rule.alarm) {
+            alarm(event.text)
+        } else {
+            post(ALERT_ID + (event.rule.device + event.rule.objectId).hashCode().and(ALERT_ID_MASK), builder(ALERT, event.rule.device, event.text).build())
+        }
+    }
 
     fun alarm(reason: String) = post(
         ALARM_ID,
@@ -95,6 +106,9 @@ class Notifier(private val context: Context) {
     companion object {
         const val STATUS_ID = 1
         private const val ALARM_ID = 2
+        private const val ALERT_ID = 1_000
+        private const val ALERT_ID_MASK = 0xFFFF
+        private const val ALERT = "alert"
         private const val LINK_ID = 3
         private const val HOTSPOT_ID = 4
         private const val STATUS = "status"
