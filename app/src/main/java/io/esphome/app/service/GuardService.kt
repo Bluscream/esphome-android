@@ -188,6 +188,22 @@ class GuardService : Service() {
     private suspend fun manageDevices(config: Config) = coroutineScope {
         Repository.defaultKeyInUse(config.apiKey)
         val sessions = HashMap<String, Job>()
+        // Called from discovery's I/O threads as devices turn up, and from this loop; one session per device.
+        val start: (String, Found) -> Unit = { name, where ->
+            Repository.seen(name, where.host, "", where.via)
+            if (name in Repository.needsKey.value) {
+                GuardState.setDevice(DeviceLink(name, Link.NEEDS_KEY, where.host, where.via, "Needs its API key"))
+            } else {
+                synchronized(sessions) {
+                    if (sessions[name]?.isActive != true) sessions[name] = launch { runDeviceGuarded(config, name, where) }
+                }
+            }
+        }
+        // Known devices first, straight at their last address: the session's own handshake checks the name, so a
+        // reused address just fails and discovery takes over. Reconnects in about a second instead of a full round.
+        for (d in Repository.devices.value.values) {
+            if (d.lastIp.isNotBlank()) start(d.name, Found(d.lastIp, d.foundVia.ifBlank { "last address" }))
+        }
         var rounds = 0
         while (true) {
             try {
@@ -197,18 +213,10 @@ class GuardService : Service() {
                     listOfNotNull(Found.manual(config.manualAddress)?.let { it.host to "manual address" })
                 // Devices with a live session are not probed again: the probe's dummy handshake makes the
                 // firmware log a HANDSHAKESTATE_READ_FAILED warning every round.
-                val busy = GuardState.status.value.devices.values.filter { sessions[it.name]?.isActive == true }.mapTo(HashSet()) { it.host }
-                val found = finder.discover(nets, candidates.filter { it.first !in busy }, sweep = SearchPolicy.sweep(rounds++), skip = busy)
-                val needsKey = Repository.needsKey.value
-                for ((name, where) in found) {
-                    Repository.seen(name, where.host, "", where.via)
-                    if (name in needsKey) {
-                        GuardState.setDevice(DeviceLink(name, Link.NEEDS_KEY, where.host, where.via, "Needs its API key"))
-                        continue
-                    }
-                    if (sessions[name]?.isActive == true) continue
-                    sessions[name] = launch { runDeviceGuarded(config, name, where) }
+                val busy = synchronized(sessions) {
+                    GuardState.status.value.devices.values.filter { sessions[it.name]?.isActive == true }.mapTo(HashSet()) { it.host }
                 }
+                finder.discover(nets, candidates.filter { it.first !in busy }, sweep = SearchPolicy.sweep(rounds++), skip = busy, onFound = start)
                 setLink(Link.SEARCHING, summary())
             } catch (e: CancellationException) {
                 throw e
@@ -260,12 +268,18 @@ class GuardService : Service() {
             return
         }
         GuardState.setDevice(DeviceLink(name, Link.CONNECTING, found.host, found.via, "Connecting"))
+        val started = System.currentTimeMillis()
+        Log.i(TAG, "$name: connecting to ${found.host} (${found.via})")
         var connected = false
         val failure = session(name, psk, found) {
-            if (!connected) GuardState.setDevice(DeviceLink(name, Link.CONNECTED, found.host, found.via, "Connected"))
+            if (!connected) {
+                GuardState.setDevice(DeviceLink(name, Link.CONNECTED, found.host, found.via, "Connected"))
+                Log.i(TAG, "$name: connected in ${System.currentTimeMillis() - started} ms")
+            }
             connected = true
             setLink(Link.SEARCHING, summary())
         }
+        if (failure != null) Log.i(TAG, "$name: session ended: ${failure.javaClass.simpleName}: ${failure.message}")
         when {
             failure is InvalidKeyException -> {
                 Repository.markNeedsKey(name)
@@ -287,7 +301,8 @@ class GuardService : Service() {
         val alerts = alertEngines.getOrPut(name) { AlertEngine() }
         val client = EspHomeClient(
             host, psk, "ESPHome (${android.os.Build.MODEL})", found.port,
-            log = { msg -> Log.d("ESPHomeApi", "$name: $msg") },
+            // Not every state: with several devices that chatter evicts everything else from a small log buffer.
+            log = { msg -> if (!msg.startsWith("state ")) Log.d("ESPHomeApi", "$name: $msg") },
             deviceLog = { level, text ->
                 Log.println(logPriority(level), deviceTag, text)
                 DeviceLogs.add(name, text)

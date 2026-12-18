@@ -67,15 +67,20 @@ class DeviceFinder(private val context: Context) {
         candidates: List<Pair<String, String>>,
         sweep: Boolean,
         skip: Set<String> = emptySet(),
+        onFound: (String, Found) -> Unit = { _, _ -> },
     ): Map<String, Found> = coroutineScope {
         val found = java.util.concurrent.ConcurrentHashMap<String, Found>()
+        // Reported the moment a source sees a device, so its session need not wait for mDNS and the sweep.
+        fun add(name: String, where: Found) {
+            if (found.putIfAbsent(name, where) == null) onFound(name, where)
+        }
         val gate = Semaphore(PARALLEL)
         candidates.distinctBy { it.first }.map { (ip, via) ->
-            async(Dispatchers.IO) { gate.withPermit { probe(ip, CANDIDATE_TIMEOUT_MS)?.let { found.putIfAbsent(it, Found(ip, via)) } } }
+            async(Dispatchers.IO) { gate.withPermit { probe(ip, CANDIDATE_TIMEOUT_MS)?.let { add(it, Found(ip, via)) } } }
         }.awaitAll()
-        for ((name, ip) in mdnsAll()) found.putIfAbsent(name, Found(ip, "mDNS"))
+        for ((name, ip) in mdnsAll()) add(name, Found(ip, "mDNS"))
         if (sweep) {
-            for (net in nets) scanAll(net, skip).forEach { (name, ip) -> found.putIfAbsent(name, Found(ip, "scan of ${net.iface}")) }
+            for (net in nets) scanAll(net, skip).forEach { (name, ip) -> add(name, Found(ip, "scan of ${net.iface}")) }
         }
         found
     }
