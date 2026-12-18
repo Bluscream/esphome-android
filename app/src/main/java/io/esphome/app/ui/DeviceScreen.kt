@@ -1,0 +1,225 @@
+package io.esphome.app.ui
+
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.SmartButton
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.ToggleOn
+import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import io.esphome.app.data.Commands
+import io.esphome.app.data.KnownDevice
+import io.esphome.app.data.PendingCommand
+import io.esphome.app.data.Repository
+import io.esphome.app.esphome.EntityInfo
+import io.esphome.app.esphome.EntityKind
+import io.esphome.app.esphome.EntityState
+import io.esphome.app.service.Status
+import java.util.Locale
+
+/** One device: a compact info header, then its entities as Home-Assistant-style rows with quick actions. */
+@Composable
+fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand>) {
+    val online = isOnline(status, device)
+    val pending = queue.filter { it.device == device.name }
+    val alerts by Repository.alerts.collectAsState()
+    var open by remember { mutableStateOf<Int?>(null) }
+    DeviceHeader(device, online, pending.size)
+    if (device.entities.isEmpty()) {
+        Section("Entities") {
+            Text("Not known yet: entities are read when the app connects to this device (set it as the device in Settings).")
+        }
+        return
+    }
+    val all = device.entities.values.sortedBy { it.name.lowercase() }
+    val (diagnostic, normal) = all.partition { it.diagnostic }
+    val (controls, readings) = normal.partition { it.kind in CONTROL_KINDS }
+    val hasAlert = { e: EntityInfo -> alerts.any { it.device == device.name && it.objectId == e.objectId } }
+    EntityGroup("Controls", controls, device, pending, hasAlert) { open = it.key }
+    EntityGroup("Sensors", readings, device, pending, hasAlert) { open = it.key }
+    EntityGroup("Diagnostic", diagnostic, device, pending, hasAlert) { open = it.key }
+    open?.let { key ->
+        device.entities[key]?.let { e -> EntitySheet(device, e, online, pending) { open = null } }
+    }
+}
+
+@Composable
+private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int) {
+    val context = LocalContext.current
+    var details by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OnlineDot(online)
+                Spacer(Modifier.width(8.dp))
+                Text(if (online) "Online" else "Offline · last seen ${ago(device.lastSeen)}", fontWeight = FontWeight.Medium)
+            }
+            Text(
+                listOf(device.lastIp, device.model, device.version).filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!online) {
+                Text(
+                    "Showing the last known state. Changes are queued and applied when it is back" +
+                        if (queued > 0) " ($queued queued)." else ".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (online && device.webPort > 0 && device.lastIp.isNotBlank() && device.foundVia != "manual address") {
+                    OutlinedButton(onClick = {
+                        val url = if (device.webPort == HTTP_PORT) "http://${device.lastIp}/" else "http://${device.lastIp}:${device.webPort}/"
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            Toast.makeText(context, "No browser installed", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("Web interface") }
+                }
+                TextButton(onClick = { details = !details }) { Text(if (details) "Less" else "Details") }
+            }
+            if (details) {
+                InfoRow("ESPHome name", device.name)
+                InfoRow("MAC", device.mac.ifBlank { "—" })
+                InfoRow("Found via", device.foundVia.ifBlank { "—" })
+                InfoRow("Last seen", if (device.lastSeen > 0) ago(device.lastSeen) else "never")
+                InfoRow("Web server", if (device.webPort > 0) "port ${device.webPort}" else "—")
+                InfoRow("Entities", device.entities.size.toString())
+                TextButton(onClick = { Repository.forget(device.name) }) { Text("Forget this device") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntityGroup(
+    title: String,
+    entities: List<EntityInfo>,
+    device: KnownDevice,
+    pending: List<PendingCommand>,
+    hasAlert: (EntityInfo) -> Boolean,
+    onOpen: (EntityInfo) -> Unit,
+) {
+    if (entities.isEmpty()) return
+    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Card(Modifier.fillMaxWidth()) {
+        entities.forEachIndexed { i, e ->
+            if (i > 0) HorizontalDivider()
+            EntityRow(device, e, device.states[e.key], pending.any { it.objectId == e.objectId }, hasAlert(e)) { onOpen(e) }
+        }
+    }
+}
+
+@Composable
+private fun EntityRow(device: KnownDevice, e: EntityInfo, state: EntityState?, queued: Boolean, alert: Boolean, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(iconFor(e), contentDescription = null, tint = tintFor(state))
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = listOfNotNull("queued".takeIf { queued }, "alert".takeIf { alert }).joinToString(" · ")
+            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+        }
+        if (alert) Icon(Icons.Filled.NotificationsActive, contentDescription = "Has an alert", Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        QuickAction(device, e, state)
+    }
+}
+
+/** The right-hand side of a row: a toggle for things that switch, a press for buttons, the value for readings. */
+@Composable
+private fun QuickAction(device: KnownDevice, e: EntityInfo, state: EntityState?) {
+    when (e.kind) {
+        EntityKind.SWITCH -> Switch(
+            checked = (state as? EntityState.Switch)?.on == true,
+            onCheckedChange = { Commands.setSwitch(device.name, e.objectId, it) },
+        )
+        EntityKind.LIGHT -> Switch(
+            checked = (state as? EntityState.Light)?.on == true,
+            onCheckedChange = { Commands.setLight(device.name, e.objectId, on = it) },
+        )
+        EntityKind.BUTTON -> if (!isDangerous(e)) {
+            TextButton(onClick = { Commands.press(device.name, e.objectId) }) { Text("Press") }
+        }
+        else -> Text(
+            formatState(e, state),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+internal fun formatState(e: EntityInfo, state: EntityState?): String = when (state) {
+    is EntityState.Sensor -> if (state.missing || state.value.isNaN()) "—" else
+        String.format(Locale.ROOT, "%.${e.decimals}f %s", state.value, e.unit).trim()
+    is EntityState.Text -> if (state.missing) "—" else state.value.take(MAX_LABEL)
+    is EntityState.Binary -> if (state.missing) "—" else if (state.on) "On" else "Off"
+    is EntityState.Switch -> if (state.on) "On" else "Off"
+    is EntityState.Light -> if (state.on) "On · ${(state.brightness * PERCENT).toInt()}%" else "Off"
+    null -> "—"
+}
+
+internal fun isDangerous(b: EntityInfo): Boolean = b.kind == EntityKind.BUTTON && DANGEROUS.any { b.objectId.contains(it) }
+
+private fun iconFor(e: EntityInfo): ImageVector = when (e.kind) {
+    EntityKind.LIGHT -> Icons.Filled.Lightbulb
+    EntityKind.SWITCH -> Icons.Filled.ToggleOn
+    EntityKind.BUTTON -> Icons.Filled.SmartButton
+    EntityKind.BINARY_SENSOR -> Icons.Filled.RadioButtonChecked
+    EntityKind.SENSOR -> Icons.Filled.Sensors
+    EntityKind.TEXT_SENSOR -> Icons.Filled.TextFields
+}
+
+@Composable
+private fun tintFor(state: EntityState?) = when {
+    state is EntityState.Light && state.on -> MaterialTheme.colorScheme.primary
+    state is EntityState.Switch && state.on -> MaterialTheme.colorScheme.primary
+    state is EntityState.Binary && state.on -> MaterialTheme.colorScheme.primary
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+private val CONTROL_KINDS = setOf(EntityKind.SWITCH, EntityKind.LIGHT, EntityKind.BUTTON)
+private val DANGEROUS = listOf("restart", "shutdown", "factory_reset", "safe_mode")
+private const val HTTP_PORT = 80
+private const val PERCENT = 100
+private const val MAX_LABEL = 24

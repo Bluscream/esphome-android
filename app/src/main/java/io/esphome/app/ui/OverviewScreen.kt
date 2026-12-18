@@ -2,6 +2,11 @@ package io.esphome.app.ui
 
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Button
@@ -36,22 +41,43 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun HomeTab(
+fun OverviewScreen(
     status: Status,
     config: Config,
     devices: Map<String, KnownDevice>,
     queue: List<PendingCommand>,
     onGuardChange: (Boolean) -> Unit,
+    onOpenDevice: (String) -> Unit,
 ) {
     GuardCard(status, config, onGuardChange)
-    val guarded = devices[config.deviceName]
-    if (guarded != null && guarded.entities.isNotEmpty()) {
-        val live = status.link == Link.CONNECTED && status.device?.name == guarded.name
-        SuitcaseControls(guarded, live, queue.filter { it.device == guarded.name })
-    }
+    DevicesCard(status, devices, onOpenDevice)
     HotspotCard(status, config)
     if (status.hotspot != null) ClientsCard(status, config)
     OverviewCard(status, devices, queue)
+}
+
+@Composable
+private fun DevicesCard(status: Status, devices: Map<String, KnownDevice>, onOpenDevice: (String) -> Unit) {
+    if (devices.isEmpty()) return
+    Section("Devices") {
+        devices.values.sortedBy { it.title.lowercase() }.forEach { d ->
+            Row(
+                Modifier.fillMaxWidth().clickable { onOpenDevice(d.name) }.padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OnlineDot(isOnline(status, d))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(d.title, fontWeight = FontWeight.Medium)
+                    Text(
+                        listOf(d.lastIp, "seen ${ago(d.lastSeen)}").filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text("${d.entities.size} entities", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
 }
 
 @Composable
