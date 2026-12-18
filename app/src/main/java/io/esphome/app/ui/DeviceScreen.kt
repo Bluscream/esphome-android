@@ -107,8 +107,10 @@ private fun KeyPrompt(device: KnownDevice) {
         OutlinedSecureTextField(key, Modifier.fillMaxWidth(), label = { Text("API key (base64)") })
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Button(onClick = {
-            problem = io.esphome.app.settings.SettingsCheck.problem(key.text.toString(), "")
-            if (problem == null) Repository.setDeviceKey(device.name, key.text.toString())
+            val entered = key.text.toString().trim()
+            // SettingsCheck reads blank as "not set", which is fine for a setting but not for the key asked for here.
+            problem = if (entered.isEmpty()) "Enter the key." else io.esphome.app.settings.SettingsCheck.problem(entered, "")
+            if (problem == null) Repository.setDeviceKey(device.name, entered)
         }) { Text("Save and connect") }
     }
 }

@@ -47,7 +47,10 @@ sealed interface PendingCommand {
         val action: String,
         val args: Map<String, String>,
         override val createdAt: Long,
-    ) : PendingCommand
+    ) : PendingCommand {
+        /** Commands are logged; argument values can be secrets (the content of a password-mode text entity). */
+        override fun toString(): String = "Generic(device=$device, objectId=$objectId, action=$action, args=${args.keys})"
+    }
 
     data class SetLight(
         override val device: String,

@@ -74,8 +74,9 @@ class ProvisioningProvider : ContentProvider() {
                 val text = ParcelFileDescriptor.AutoCloseInputStream(read).bufferedReader().readText()
                 val json = JSONObject(text)
                 apply(ctx, json.keys().asSequence().associateWith { k -> json.get(k) })
-            } catch (e: org.json.JSONException) {
-                "refused: not a JSON object (${e.message})"
+            } catch (_: org.json.JSONException) {
+                // The exception text quotes the input ("… at character 12 of {"password":…"), secrets included.
+                "refused: not a JSON object"
             } catch (e: java.io.IOException) {
                 "refused: ${e.message}"
             }

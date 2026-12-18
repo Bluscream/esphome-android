@@ -33,6 +33,7 @@ object Repository {
     private val _keys = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _needsKey = MutableStateFlow<Set<String>>(emptySet())
     val needsKey: StateFlow<Set<String>> = _needsKey.asStateFlow()
+    @Volatile private var defaultKeyTag = ""
 
     @Volatile private var dir: File? = null
     @Volatile private var lastStateSave = 0L
@@ -50,6 +51,7 @@ object Repository {
         val keys = runCatching { org.json.JSONObject(read(File(d, KEYS)).let { if (it.startsWith("{")) it else "{}" }) }.getOrNull()
         _keys.value = keys?.optJSONObject("keys")?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
         _needsKey.value = keys?.optJSONArray("needsKey")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
+        defaultKeyTag = keys?.optString("defaultKeyTag").orEmpty()
         Log.i(TAG, "loaded ${_devices.value.size} devices, ${_queue.value.size} queued commands")
     }
 
@@ -84,9 +86,18 @@ object Repository {
         if (changed || now() - lastStateSave >= SEEN_SAVE_MS) saveDevices()
     }
 
+    /** Drops everything stored about a device: registry entry, its API key, alert rules and queued changes. */
     fun forget(name: String) {
         _devices.update { it - name }
         saveDevices()
+        _keys.update { it - name }
+        _needsKey.update { it - name }
+        saveKeys()
+        synchronized(this) { alertsInitialized = alertsInitialized - name }
+        _alerts.update { all -> all.filterNot { it.device == name } }
+        saveAlerts()
+        _queue.update { q -> q.filterNot { it.device == name } }
+        saveQueue()
     }
 
     fun enqueue(cmd: PendingCommand) {
@@ -113,9 +124,6 @@ object Repository {
         saveAlerts()
     }
 
-    fun alertFor(device: String, objectId: String): AlertRule? =
-        _alerts.value.firstOrNull { it.device == device && it.objectId == objectId }
-
     /** Gives a device its default rules the first time its entities are known; never again after that. */
     @Synchronized
     fun initAlerts(device: String, entities: Collection<EntityInfo>) {
@@ -126,13 +134,30 @@ object Repository {
     }
 
     /** The key to try for [device]: its own if one was set, else null (use the default). */
-    fun keyFor(device: String): String? = _keys.value[device]
+    fun keyFor(device: String): String? = _keys.value[device]?.takeIf { it.isNotBlank() }
 
     fun setDeviceKey(device: String, key: String) {
         _keys.update { it + (device to key.trim()) }
         _needsKey.update { it - device }
         saveKeys()
     }
+
+    /**
+     * Tells the registry which default key the service is about to use. When it differs from the one devices last
+     * refused, those without a key of their own are tried again: otherwise a typo in the default key would leave
+     * every device marked "needs its API key" for good, even after the typo is fixed.
+     */
+    fun defaultKeyInUse(apiKey: String) {
+        val tag = keyTag(apiKey)
+        if (tag == defaultKeyTag) return
+        defaultKeyTag = tag
+        _needsKey.update { marked -> marked.filterTo(HashSet()) { keyFor(it) != null } }
+        saveKeys()
+    }
+
+    /** SHA-256 of the key: enough to notice a change without keeping a second copy of the secret. */
+    private fun keyTag(apiKey: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(apiKey.trim().encodeToByteArray()).joinToString("") { "%02x".format(it) }
 
     /** The device refused the key it was offered; it stays unconnected until a key is entered. */
     fun markNeedsKey(device: String) {
@@ -144,6 +169,7 @@ object Repository {
         org.json.JSONObject()
             .put("keys", org.json.JSONObject(_keys.value))
             .put("needsKey", org.json.JSONArray(_needsKey.value.sorted()))
+            .put("defaultKeyTag", defaultKeyTag)
             .toString()
     }
 

@@ -186,6 +186,7 @@ class GuardService : Service() {
      * user enters one. Dropped sessions end and are restarted by the next discovery round.
      */
     private suspend fun manageDevices(config: Config) = coroutineScope {
+        Repository.defaultKeyInUse(config.apiKey)
         val sessions = HashMap<String, Job>()
         var rounds = 0
         while (true) {

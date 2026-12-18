@@ -5,6 +5,7 @@ import io.esphome.app.esphome.EntityKind
 import io.esphome.app.esphome.EntityState
 import io.esphome.app.esphome.Rgb
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DataTest {
@@ -91,6 +92,39 @@ class DataTest {
         assertEquals(EntityState.Sensor(1, Float.NaN, false), back.states[1])
         assertEquals(EntityState.Sensor(2, Float.NaN, false), back.states[2])
         assertEquals(EntityState.Light(3, true, 1f, 1f, 0f, 0f, ""), back.states[3])
+    }
+
+    /** Regression: queued commands are logged, and a password-mode text entity's value is an argument. */
+    @Test
+    fun genericCommandHidesArgumentValuesWhenPrinted() {
+        val cmd = PendingCommand.Generic("dev", "wifi_password", "set", mapOf("value" to "hunter2-secret"), 0)
+        assertTrue("value" in cmd.toString())
+        assertTrue("hunter2-secret" !in cmd.toString())
+    }
+
+    /** Regression: a device that refused a mistyped default key stayed "needs its API key" after the key was fixed. */
+    @Test
+    fun changedDefaultKeyRetriesDevicesWithoutTheirOwnKey() {
+        Repository.defaultKeyInUse("typo")
+        Repository.markNeedsKey("retry-me")
+        Repository.markNeedsKey("has-own-key")
+        Repository.setDeviceKey("has-own-key", "its-own")
+        Repository.markNeedsKey("has-own-key")
+        Repository.defaultKeyInUse("typo")
+        assertTrue("retry-me" in Repository.needsKey.value)
+        Repository.defaultKeyInUse("fixed")
+        assertTrue("retry-me" !in Repository.needsKey.value)
+        assertTrue("has-own-key" in Repository.needsKey.value)
+    }
+
+    /** Regression: "Forget this device" left its API key and alert rules behind. */
+    @Test
+    fun forgetRemovesKeyRulesAndQueue() {
+        Repository.setDeviceKey("gone", "secret")
+        Repository.setAlert("gone", "door", AlertRule("gone", "door", AlertTrigger.ANY_CHANGE))
+        Repository.forget("gone")
+        assertEquals(null, Repository.keyFor("gone"))
+        assertTrue(Repository.alerts.value.none { it.device == "gone" })
     }
 
     @Test
