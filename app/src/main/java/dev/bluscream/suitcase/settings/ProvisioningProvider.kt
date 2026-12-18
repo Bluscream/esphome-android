@@ -35,6 +35,7 @@ class ProvisioningProvider : ContentProvider() {
                     apiKey = e.getString("api_key") ?: c.apiKey,
                     manualAddress = e.getString("address") ?: c.manualAddress,
                     keepHotspot = if (e.containsKey("keep_hotspot")) e.getBoolean("keep_hotspot") else c.keepHotspot,
+                    logsTab = if (e.containsKey("logs_tab")) e.getBoolean("logs_tab") else c.logsTab,
                 ),
             )
         }

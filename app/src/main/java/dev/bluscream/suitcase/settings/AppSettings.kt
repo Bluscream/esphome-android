@@ -25,6 +25,8 @@ data class Config(
     val serviceEnabled: Boolean,
     /** Optional fixed `host[:port]`; skips mDNS and the subnet scan when set. */
     val manualAddress: String = "",
+    /** Shows the Logs tab (logcat filtered to the app, its devices, hotspot and Wi-Fi). */
+    val logsTab: Boolean = false,
 ) {
     val complete: Boolean get() = deviceName.isNotBlank() && apiKey.isNotBlank()
 }
@@ -41,6 +43,7 @@ class AppSettings(private val context: Context) {
             keepHotspot = p[KEEP_HOTSPOT] ?: true,
             serviceEnabled = p[SERVICE_ENABLED] ?: false,
             manualAddress = p[MANUAL_ADDRESS] ?: "",
+            logsTab = p[LOGS_TAB] ?: false,
         )
     }
 
@@ -55,6 +58,7 @@ class AppSettings(private val context: Context) {
             p[KEEP_HOTSPOT] = c.keepHotspot
             p[SERVICE_ENABLED] = c.serviceEnabled
             p[MANUAL_ADDRESS] = c.manualAddress.trim()
+            p[LOGS_TAB] = c.logsTab
         }
     }
 
@@ -76,5 +80,6 @@ class AppSettings(private val context: Context) {
         val KEEP_HOTSPOT = booleanPreferencesKey("keep_hotspot")
         val SERVICE_ENABLED = booleanPreferencesKey("service_enabled")
         val MANUAL_ADDRESS = stringPreferencesKey("manual_address")
+        val LOGS_TAB = booleanPreferencesKey("logs_tab")
     }
 }

@@ -19,6 +19,8 @@ object MsgType {
     const val LIST_TEXT_SENSOR = 18
     const val LIST_ENTITIES_DONE = 19
     const val SUBSCRIBE_STATES = 20
+    const val SUBSCRIBE_LOGS_REQUEST = 28
+    const val SUBSCRIBE_LOGS_RESPONSE = 29
     const val BINARY_SENSOR_STATE = 21
     const val LIGHT_STATE = 24
     const val SENSOR_STATE = 25
@@ -98,6 +100,17 @@ object Messages {
         if (effect != null) w.bool(18, true).string(19, effect)
         return w.toByteArray()
     }
+
+    /** LogLevel: 1 error, 2 warn, 3 info, 4 config, 5 debug. */
+    fun subscribeLogs(level: Int): ByteArray = ProtoWriter().uint(1, level.toLong()).toByteArray()
+
+    /** Decodes a SubscribeLogsResponse into (level, text without ANSI colour codes). */
+    fun log(bytes: ByteArray): Pair<Int, String> {
+        val f = ProtoFields(bytes)
+        return f.uint(1).toInt() to f.string(3).replace(ANSI, "")
+    }
+
+    private val ANSI = Regex("\u001B\\[[0-9;]*m")
 
     fun timeResponse(epochSeconds: Long): ByteArray = ProtoWriter().fixed32(1, epochSeconds.toInt()).toByteArray()
 

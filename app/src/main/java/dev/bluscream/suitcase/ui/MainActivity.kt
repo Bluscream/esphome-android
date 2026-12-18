@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.lifecycle.lifecycleScope
+import dev.bluscream.suitcase.data.Repository
 import dev.bluscream.suitcase.service.GuardService
 import dev.bluscream.suitcase.settings.AppSettings
 import kotlinx.coroutines.launch
@@ -27,13 +28,14 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= ANDROID_17) add(ACCESS_LOCAL_NETWORK)
         }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (wanted.isNotEmpty()) permissions.launch(wanted.toTypedArray())
+        Repository.init(this)
         val settings = AppSettings(this)
         lifecycleScope.launch {
             if (settings.current().serviceEnabled) GuardService.start(this@MainActivity)
         }
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                MainScreen(
+                AppRoot(
                     settings = settings,
                     onGuardChange = { enabled ->
                         lifecycleScope.launch {

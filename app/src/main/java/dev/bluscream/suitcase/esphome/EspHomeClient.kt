@@ -25,6 +25,8 @@ class EspHomeClient(
     private val port: Int = DEFAULT_PORT,
     /** Optional diagnostics sink (logcat on Android); never receives key material. */
     private val log: ((String) -> Unit)? = null,
+    /** Receives the device's own log lines (level, text) when set; subscribes at INFO. */
+    private val deviceLog: ((Int, String) -> Unit)? = null,
 ) {
     private val _device = MutableStateFlow<DeviceInfo?>(null)
     private val _entities = MutableStateFlow<Map<Int, EntityInfo>>(emptyMap())
@@ -127,9 +129,11 @@ class EspHomeClient(
                 MsgType.DEVICE_INFO_RESPONSE -> _device.value = Messages.deviceInfo(data)
                 MsgType.LIST_ENTITIES_DONE -> {
                     t.send(MsgType.SUBSCRIBE_STATES, ByteArray(0))
+                    if (deviceLog != null) t.send(MsgType.SUBSCRIBE_LOGS_REQUEST, Messages.subscribeLogs(LOG_LEVEL_INFO))
                     _ready.value = true
                 }
                 MsgType.PING_REQUEST -> t.send(MsgType.PING_RESPONSE, ByteArray(0))
+                MsgType.SUBSCRIBE_LOGS_RESPONSE -> Messages.log(data).let { (level, text) -> deviceLog?.invoke(level, text) }
                 MsgType.GET_TIME_REQUEST ->
                     t.send(MsgType.GET_TIME_RESPONSE, Messages.timeResponse(System.currentTimeMillis() / MILLIS))
                 MsgType.DISCONNECT_REQUEST -> {
@@ -158,6 +162,7 @@ class EspHomeClient(
 
     companion object {
         const val DEFAULT_PORT = 6053
+        private const val LOG_LEVEL_INFO = 3
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val PING_INTERVAL_MS = 20_000L
         // Three missed pings and the link counts as dead.

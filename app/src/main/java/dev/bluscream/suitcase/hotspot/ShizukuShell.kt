@@ -24,6 +24,20 @@ object ShizukuShell {
 
     fun requestPermission() = Shizuku.requestPermission(PERMISSION_REQUEST)
 
+    /** "API 13 · root" / "API 13 · shell" / "not running" / "no permission". */
+    fun describe(): String = when (status()) {
+        ShizukuStatus.NOT_RUNNING -> "not running"
+        ShizukuStatus.NO_PERMISSION -> "API ${Shizuku.getVersion()} · no permission"
+        ShizukuStatus.READY -> "API ${Shizuku.getVersion()} · " + when (Shizuku.getUid()) {
+            ROOT_UID -> "root"
+            SHELL_UID -> "shell"
+            else -> "uid ${Shizuku.getUid()}"
+        }
+    }
+
+    private const val ROOT_UID = 0
+    private const val SHELL_UID = 2000
+
     /**
      * Shizuku 13 hides `newProcess` in favour of AIDL user services; for a handful of one-line `cmd` calls the
      * reflective route is far smaller and is what most Shizuku shell tools use.

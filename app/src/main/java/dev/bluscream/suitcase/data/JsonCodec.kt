@@ -1,0 +1,140 @@
+package dev.bluscream.suitcase.data
+
+import dev.bluscream.suitcase.esphome.EntityInfo
+import dev.bluscream.suitcase.esphome.EntityKind
+import dev.bluscream.suitcase.esphome.EntityState
+import dev.bluscream.suitcase.esphome.Rgb
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** JSON (de)serialisation of the registry and queue; unknown or broken entries are skipped, never fatal. */
+object JsonCodec {
+    fun devices(list: Collection<KnownDevice>): String = JSONArray(list.map { device(it) }).toString()
+
+    fun devices(json: String): List<KnownDevice> = array(json).mapNotNull { runCatchingJson { device(it) } }
+
+    fun queue(list: List<PendingCommand>): String = JSONArray(list.map { command(it) }).toString()
+
+    fun queue(json: String): List<PendingCommand> = array(json).mapNotNull { runCatchingJson { command(it) } }
+
+    private fun device(d: KnownDevice) = JSONObject()
+        .put("name", d.name).put("friendlyName", d.friendlyName).put("mac", d.mac).put("model", d.model)
+        .put("version", d.version).put("lastIp", d.lastIp).put("lastSeen", d.lastSeen).put("webPort", d.webPort)
+        .put("foundVia", d.foundVia)
+        .put("entities", JSONArray(d.entities.values.map { entity(it) }))
+        .put("states", JSONArray(d.states.values.map { state(it) }))
+
+    private fun device(o: JSONObject): KnownDevice {
+        val entities = o.optJSONArray("entities").objects().mapNotNull { runCatchingJson { entity(it) } }
+        val states = o.optJSONArray("states").objects().mapNotNull { runCatchingJson { state(it) } }
+        return KnownDevice(
+            name = o.getString("name"),
+            friendlyName = o.optString("friendlyName"),
+            mac = o.optString("mac"),
+            model = o.optString("model"),
+            version = o.optString("version"),
+            lastIp = o.optString("lastIp"),
+            lastSeen = o.optLong("lastSeen"),
+            webPort = o.optInt("webPort"),
+            foundVia = o.optString("foundVia"),
+            entities = entities.associateBy { it.key },
+            states = states.associateBy { it.key },
+        )
+    }
+
+    private fun entity(e: EntityInfo) = JSONObject()
+        .put("key", e.key).put("kind", e.kind.name).put("objectId", e.objectId).put("name", e.name)
+        .put("diagnostic", e.diagnostic).put("unit", e.unit).put("decimals", e.decimals)
+        .put("effects", JSONArray(e.effects))
+
+    private fun entity(o: JSONObject) = EntityInfo(
+        key = o.getInt("key"),
+        kind = EntityKind.valueOf(o.getString("kind")),
+        objectId = o.getString("objectId"),
+        name = o.optString("name"),
+        diagnostic = o.optBoolean("diagnostic"),
+        unit = o.optString("unit"),
+        decimals = o.optInt("decimals"),
+        effects = o.optJSONArray("effects")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+    )
+
+    private fun state(s: EntityState): JSONObject = JSONObject().put("key", s.key).also { o ->
+        when (s) {
+            is EntityState.Binary -> o.put("t", "binary").put("on", s.on).put("missing", s.missing)
+            is EntityState.Switch -> o.put("t", "switch").put("on", s.on)
+            is EntityState.Sensor -> o.put("t", "sensor").put("value", s.value.toDouble()).put("missing", s.missing)
+            is EntityState.Text -> o.put("t", "text").put("value", s.value).put("missing", s.missing)
+            is EntityState.Light -> o.put("t", "light").put("on", s.on).put("brightness", s.brightness.toDouble())
+                .put("red", s.red.toDouble()).put("green", s.green.toDouble()).put("blue", s.blue.toDouble())
+                .put("effect", s.effect)
+        }
+    }
+
+    private fun state(o: JSONObject): EntityState {
+        val key = o.getInt("key")
+        return when (o.getString("t")) {
+            "binary" -> EntityState.Binary(key, o.getBoolean("on"), o.optBoolean("missing"))
+            "switch" -> EntityState.Switch(key, o.getBoolean("on"))
+            "sensor" -> EntityState.Sensor(key, o.getDouble("value").toFloat(), o.optBoolean("missing"))
+            "text" -> EntityState.Text(key, o.optString("value"), o.optBoolean("missing"))
+            "light" -> EntityState.Light(
+                key = key,
+                on = o.getBoolean("on"),
+                brightness = o.optDouble("brightness", 1.0).toFloat(),
+                red = o.optDouble("red", 1.0).toFloat(),
+                green = o.optDouble("green", 1.0).toFloat(),
+                blue = o.optDouble("blue", 1.0).toFloat(),
+                effect = o.optString("effect"),
+            )
+            else -> throw org.json.JSONException("unknown state type")
+        }
+    }
+
+    private fun command(c: PendingCommand): JSONObject {
+        val o = JSONObject().put("device", c.device).put("objectId", c.objectId).put("createdAt", c.createdAt)
+        return when (c) {
+            is PendingCommand.SetSwitch -> o.put("t", "switch").put("on", c.on)
+            is PendingCommand.Press -> o.put("t", "press")
+            is PendingCommand.SetLight -> o.put("t", "light").apply {
+                c.on?.let { put("on", it) }
+                c.brightness?.let { put("brightness", it.toDouble()) }
+                c.rgb?.let { put("rgb", JSONArray(listOf(it.red.toDouble(), it.green.toDouble(), it.blue.toDouble()))) }
+                c.effect?.let { put("effect", it) }
+            }
+        }
+    }
+
+    private fun command(o: JSONObject): PendingCommand {
+        val device = o.getString("device")
+        val objectId = o.getString("objectId")
+        val created = o.optLong("createdAt")
+        return when (o.getString("t")) {
+            "switch" -> PendingCommand.SetSwitch(device, objectId, o.getBoolean("on"), created)
+            "press" -> PendingCommand.Press(device, objectId, created)
+            "light" -> PendingCommand.SetLight(
+                device = device,
+                objectId = objectId,
+                on = if (o.has("on")) o.getBoolean("on") else null,
+                brightness = if (o.has("brightness")) o.getDouble("brightness").toFloat() else null,
+                rgb = o.optJSONArray("rgb")?.let { Rgb(it.getDouble(0).toFloat(), it.getDouble(1).toFloat(), it.getDouble(2).toFloat()) },
+                effect = if (o.has("effect")) o.getString("effect") else null,
+                createdAt = created,
+            )
+            else -> throw org.json.JSONException("unknown command type")
+        }
+    }
+
+    private fun array(json: String): List<JSONObject> =
+        runCatchingJson { JSONArray(json) }?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } } ?: emptyList()
+
+    private fun JSONArray?.objects(): List<JSONObject> =
+        if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+    private inline fun <T> runCatchingJson(block: () -> T): T? = try {
+        block()
+    } catch (_: org.json.JSONException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}

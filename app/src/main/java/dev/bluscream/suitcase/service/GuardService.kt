@@ -8,6 +8,8 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import dev.bluscream.suitcase.data.Commands
+import dev.bluscream.suitcase.data.Repository
 import dev.bluscream.suitcase.discovery.DeviceFinder
 import dev.bluscream.suitcase.discovery.Found
 import dev.bluscream.suitcase.esphome.EspHomeClient
@@ -52,6 +54,7 @@ class GuardService : Service() {
         hotspot = Hotspot(this)
         finder = DeviceFinder(this)
         settings = AppSettings(this)
+        Repository.init(this)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -97,6 +100,7 @@ class GuardService : Service() {
     private suspend fun listClients(net: LocalNet, espNames: MutableMap<String, String?>): List<ClientInfo> =
         hotspot.clients(net).map { c ->
             val name = if (espNames.containsKey(c.mac)) espNames[c.mac] else finder.probe(c.ip).also { espNames[c.mac] = it }
+            if (name != null) Repository.seen(name, c.ip, c.mac, "hotspot client")
             ClientInfo(c, name)
         }
 
@@ -182,18 +186,30 @@ class GuardService : Service() {
     /** Runs one session; returns the error that ended it, or null for a clean disconnect. */
     private suspend fun session(config: Config, psk: ByteArray, found: Found, watcher: AlarmWatcher, onReady: () -> Unit): Exception? {
         val host = found.host
-        val client = EspHomeClient(host, psk, "Suitcase Guard (${android.os.Build.MODEL})", found.port) { msg ->
-            android.util.Log.d("SuitcaseApi", msg)
-        }
+        val deviceTag = "ESP/${config.deviceName}".take(MAX_TAG)
+        val client = EspHomeClient(
+            host, psk, "Suitcase Guard (${android.os.Build.MODEL})", found.port,
+            log = { msg -> Log.d("SuitcaseApi", msg) },
+            deviceLog = { level, text -> Log.println(logPriority(level), deviceTag, text) },
+        )
         GuardState.client = client
         watcher.reset()
         return try {
             coroutineScope {
+                var recorded = false
                 val mirror = launch {
                     combine(client.ready, client.device, client.entities, client.states) { ready, device, entities, states ->
                         GuardState.update { it.copy(device = device, entities = entities, states = states) }
-                        if (ready) {
-                            setLink(Link.CONNECTED, "Connected to ${device?.friendlyName?.ifBlank { null } ?: host}")
+                        if (ready && device != null) {
+                            if (!recorded) {
+                                // Remember the device, then apply whatever was changed while it was away.
+                                recorded = true
+                                Repository.sessionDevice(device, host, found.via)
+                                Repository.sessionEntities(device.name, entities)
+                                Commands.flush(device.name, client)
+                            }
+                            Repository.sessionStates(device.name, states)
+                            setLink(Link.CONNECTED, "Connected to ${device.friendlyName.ifBlank { host }}")
                             onReady()
                             watcher.update(entities, states).forEach { notifier.alarm(it) }
                         }
@@ -211,7 +227,15 @@ class GuardService : Service() {
             client.close()
             GuardState.client = null
             GuardState.update { it.copy(states = emptyMap()) }
+            Repository.flushState()
         }
+    }
+
+    private fun logPriority(espLevel: Int): Int = when (espLevel) {
+        1 -> Log.ERROR
+        2 -> Log.WARN
+        3, 4 -> Log.INFO
+        else -> Log.DEBUG
     }
 
     private fun setLink(link: Link, message: String) {
@@ -223,6 +247,7 @@ class GuardService : Service() {
 
     companion object {
         private const val TAG = "SuitcaseGuard"
+        private const val MAX_TAG = 23
         private const val ACTION_STOP = "dev.bluscream.suitcase.STOP"
         private const val HOTSPOT_CHECK_MS = 10_000L
         private const val SEARCH_RETRY_MS = 10_000L
