@@ -1,0 +1,150 @@
+package dev.bluscream.suitcase.hotspot
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.util.Log
+import java.net.Inet4Address
+import java.net.NetworkInterface
+
+/** An interface with an IPv4 address, e.g. the hotspot's `ap0`/`swlan0` or the Wi-Fi client `wlan0`. */
+data class HotspotResult(val ok: Boolean, val message: String)
+
+data class LocalNet(val iface: String, val address: Inet4Address, val prefix: Int)
+
+class Hotspot(private val context: Context) {
+    /** The interface the hotspot serves on, or null when no hotspot is up. */
+    fun current(): LocalNet? {
+        val stationIfaces = stationInterfaces()
+        val all = ipv4Interfaces()
+        val found = all.firstOrNull { net -> net.iface !in stationIfaces && HOTSPOT_IFACE.matches(net.iface) }
+        Log.d(TAG, "interfaces=${all.map { it.iface }} wifiClient=$stationIfaces hotspot=${found?.iface}")
+        return found
+    }
+
+    /** The Wi-Fi client network the phone itself is on (home Wi-Fi), if any. */
+    fun station(): LocalNet? {
+        val names = stationInterfaces()
+        return ipv4Interfaces().firstOrNull { it.iface in names }
+    }
+
+    /**
+     * Starts a 2.4 GHz WPA2 hotspot with the configured SSID (ESP8266/ESP32 only speak 2.4 GHz). Needs Shizuku.
+     * Uses real tethering (shares mobile data, works as `shell`); falls back to `cmd wifi start-softap`, which
+     * user builds allow only when Shizuku runs as root.
+     */
+    fun start(ssid: String, password: String): HotspotResult {
+        require(ssid.isNotBlank()) { "SSID is empty" }
+        require(password.length >= MIN_WPA2_LEN) { "WPA2 password needs at least 8 characters" }
+        val tetherError = tethering { ShizukuTethering.start(ssid, password) }
+        if (tetherError == null) return HotspotResult(true, "Hotspot started (tethering)")
+        val q = ShizukuShell::quote
+        val r = ShizukuShell.run("cmd wifi start-softap ${q(ssid)} wpa2 ${q(password)} -b 2")
+        return if (r.ok) {
+            HotspotResult(true, "Hotspot started (local only, no internet sharing)")
+        } else {
+            HotspotResult(false, "Tethering: $tetherError; softap: ${r.stderr.lineSequence().firstOrNull() ?: r.stdout}")
+        }
+    }
+
+    fun stop(): HotspotResult {
+        val tetherError = tethering { ShizukuTethering.stop() }
+        // A softap started by the fallback is not a tethering session; stopping it is harmless when none runs.
+        val softap = ShizukuShell.run("cmd wifi stop-softap")
+        return if (tetherError == null || softap.ok) HotspotResult(true, "Hotspot stopped") else HotspotResult(false, tetherError)
+    }
+
+    private inline fun tethering(block: () -> String?): String? = try {
+        block()
+    } catch (e: ReflectiveOperationException) {
+        Log.w(TAG, "tethering call failed", e)
+        (e.cause ?: e).message ?: e.javaClass.simpleName
+    } catch (e: IllegalStateException) {
+        Log.w(TAG, "tethering unavailable", e)
+        e.message
+    } catch (e: SecurityException) {
+        Log.w(TAG, "tethering refused", e)
+        e.message
+    }
+
+    private fun stationInterfaces(): Set<String> = WifiTracker.interfaces(context)
+
+    /** Devices on the hotspot, from the kernel neighbour table. Needs Shizuku; empty without it. */
+    fun clients(net: LocalNet): List<HotspotClient> {
+        if (ShizukuShell.status() != ShizukuStatus.READY) return emptyList()
+        val result = ShizukuShell.run("ip neigh show dev ${ShizukuShell.quote(net.iface)}")
+        return if (result.ok) IpParsing.neighbours(result.stdout) else emptyList()
+    }
+
+    /**
+     * Android hides tethering interfaces (the hotspot's wlanN/apN) from NetworkInterface for normal apps, so they
+     * are read through Shizuku when it is available; without it only the app-visible interfaces are known.
+     */
+    private fun ipv4Interfaces(): List<LocalNet> {
+        if (ShizukuShell.status() == ShizukuStatus.READY) {
+            val result = ShizukuShell.run("ip -4 -o addr show")
+            if (result.ok) return IpParsing.addresses(result.stdout).filter { it.iface != "lo" }
+        }
+        return visibleInterfaces()
+    }
+
+    private fun visibleInterfaces(): List<LocalNet> =
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.flatMap { nif ->
+            nif.interfaceAddresses.mapNotNull { a ->
+                (a.address as? Inet4Address)?.let { LocalNet(nif.name, it, a.networkPrefixLength.toInt()) }
+            }
+        }
+
+    private companion object {
+        const val TAG = "SuitcaseHotspot"
+        const val MIN_WPA2_LEN = 8
+        val HOTSPOT_IFACE = Regex("^(ap|swlan|softap|wlan)\\d+$")
+    }
+}
+
+/**
+ * Interfaces of the Wi-Fi networks the device is a client of. The default network is no use here: with a VPN
+ * (Tailscale) it is the tunnel, which even reports the Wi-Fi transport of its underlying network.
+ */
+private object WifiTracker {
+    private val ifaces = java.util.concurrent.ConcurrentHashMap<Network, String>()
+    private val localOnly: MutableSet<Network> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    @Volatile private var registered = false
+
+    fun interfaces(context: Context): Set<String> {
+        if (!registered) register(context.applicationContext)
+        return ifaces.filterKeys { it !in localOnly }.values.toSet()
+    }
+
+    private fun isLocalOnly(caps: NetworkCapabilities): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_LOCAL_NETWORK)
+
+    @Synchronized
+    private fun register(context: Context) {
+        if (registered) return
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        // A default NetworkRequest carries NOT_VPN, so tunnels are never reported.
+        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+        cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                // From Android 15 the device's own hotspot is a Wi-Fi network too, marked LOCAL_NETWORK.
+                if (isLocalOnly(caps)) localOnly.add(network) else localOnly.remove(network)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
+                lp.interfaceName?.let { ifaces[network] = it }
+            }
+
+            override fun onLost(network: Network) {
+                ifaces.remove(network)
+                localOnly.remove(network)
+            }
+        })
+        registered = true
+    }
+}

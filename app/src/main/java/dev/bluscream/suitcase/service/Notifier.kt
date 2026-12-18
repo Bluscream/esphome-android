@@ -1,0 +1,90 @@
+package dev.bluscream.suitcase.service
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.os.Build
+import dev.bluscream.suitcase.R
+import dev.bluscream.suitcase.ui.MainActivity
+
+class Notifier(private val context: Context) {
+    private val manager = context.getSystemService(NotificationManager::class.java)
+
+    init {
+        val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        val alarmAudio = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+        manager.createNotificationChannels(
+            listOf(
+                NotificationChannel(STATUS, "Guard status", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(LINK, "Connection and hotspot", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(ALARM, "Theft alarm", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(alarmSound, alarmAudio)
+                    enableVibration(true)
+                    setBypassDnd(true)
+                },
+            ),
+        )
+    }
+
+    fun status(text: String): Notification = builder(STATUS, "Suitcase Guard", text).setOngoing(true).build()
+
+    fun updateStatus(text: String) = post(STATUS_ID, status(text))
+
+    fun alarm(reason: String) = post(
+        ALARM_ID,
+        builder(ALARM, "Suitcase alarm!", reason)
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setFullScreenIntent(openApp(), true)
+            .build(),
+    )
+
+    fun connectionLost(detail: String) = post(LINK_ID, builder(LINK, "Suitcase disconnected", detail).build())
+
+    fun connectionRestored(host: String) = post(LINK_ID, builder(LINK, "Suitcase connected", host).setTimeoutAfter(RESTORED_TIMEOUT_MS).build())
+
+    fun hotspotDown(detail: String) = post(HOTSPOT_ID, builder(LINK, "Hotspot is off", detail).build())
+
+    fun clearHotspotDown() = manager.cancel(HOTSPOT_ID)
+
+    private fun builder(channel: String, title: String, text: String): Notification.Builder =
+        Notification.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(openApp())
+            .setAutoCancel(channel != STATUS)
+
+    private fun openApp(): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun post(id: Int, notification: Notification) {
+        // Below Android 13 notifications need no runtime permission.
+        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (allowed) {
+            manager.notify(id, notification)
+        }
+    }
+
+    companion object {
+        const val STATUS_ID = 1
+        private const val ALARM_ID = 2
+        private const val LINK_ID = 3
+        private const val HOTSPOT_ID = 4
+        private const val STATUS = "status"
+        private const val LINK = "link"
+        private const val ALARM = "alarm"
+        private const val RESTORED_TIMEOUT_MS = 60_000L
+    }
+}
