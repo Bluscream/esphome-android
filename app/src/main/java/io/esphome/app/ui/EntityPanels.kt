@@ -28,6 +28,7 @@ import io.esphome.app.esphome.ExtendedEntities
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Sheet controls for the richer entity types. Every change goes through [Commands] (sent live or queued). */
 @Composable
@@ -64,7 +65,8 @@ private fun NumberPanel(e: EntityInfo, state: EntityState.Generic?, act: (String
     val current = state?.get("value")?.toFloatOrNull() ?: e.min
     if ("box" !in e.features && e.max > e.min) {
         val steps = if (e.step > 0f) ((e.max - e.min) / e.step).toInt() - 1 else 0
-        val slider = remember(current) { SliderState(current.coerceIn(e.min, e.max), steps.coerceIn(0, MAX_STEPS), e.min..e.max) }
+        // Past MAX_STEPS the slider is continuous: clamping the count would put its stops off the device's grid.
+        val slider = remember(current) { SliderState(current.coerceIn(e.min, e.max), steps.takeIf { it in 0..MAX_STEPS } ?: 0, e.min..e.max) }
         Text("${ExtendedEntities.num(slider.value)} ${e.unit}".trim(), style = MaterialTheme.typography.titleMedium)
         Slider(
             state = slider,
@@ -88,18 +90,33 @@ private fun TextPanel(e: EntityInfo, state: EntityState.Generic?, act: (String, 
         EntityKind.DATETIME -> "epoch seconds"
         else -> "text"
     }
-    var text by remember(state) { mutableStateOf(state?.get("value") ?: "") }
+    // A password-mode text entity is write-only here: its current content is not put on screen.
+    var text by remember(state) { mutableStateOf(if ("password" in e.features) "" else state?.get("value") ?: "") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(text, { text = it }, Modifier.weight(1f), label = { Text(hint) }, singleLine = true)
         Button(onClick = { act("set", mapOf("value" to text.trim())) }) { Text("Set") }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FanPanel(e: EntityInfo, state: EntityState.Generic?, act: (String, Map<String, String>) -> Unit) {
     LabeledSwitch("On", state?.get("on") == "true") { act(if (it) "turn_on" else "turn_off", emptyMap()) }
     if ("speed" in e.features && e.max > 0f) {
-        Choices("Speed", (1..e.max.toInt()).map { it.toString() }, state?.get("speed")) { act("set_speed", mapOf("speed" to it)) }
+        val count = e.max.toInt()
+        if (count <= MAX_SPEED_CHIPS) {
+            Choices("Speed", (1..count).map { it.toString() }, state?.get("speed")) { act("set_speed", mapOf("speed" to it)) }
+        } else {
+            // ESPHome's default speed_count is 100: far too many for one chip each.
+            val speed = state?.get("speed")?.toFloatOrNull() ?: 1f
+            val slider = remember(speed, count) { SliderState(speed.coerceIn(1f, count.toFloat()), 0, 1f..count.toFloat()) }
+            Text("Speed ${slider.value.roundToInt()}", style = MaterialTheme.typography.labelLarge)
+            Slider(
+                state = slider,
+                onValueChange = { slider.value = it },
+                onValueChangeFinished = { act("set_speed", mapOf("speed" to slider.value.roundToInt().toString())) },
+            )
+        }
     }
     if ("oscillation" in e.features) {
         LabeledSwitch("Oscillating", state?.get("oscillating") == "true") { act("set_oscillating", mapOf("value" to it.toString())) }
@@ -205,6 +222,7 @@ internal fun formatGeneric(e: EntityInfo, s: EntityState.Generic): String {
         EntityKind.CLIMATE -> listOfNotNull(s["mode"], s["target"]?.takeIf { it != "nan" }?.let { "$it °" }).joinToString(" · ")
         EntityKind.LOCK -> s["state"].orEmpty()
         EntityKind.UPDATE -> if (!s["latest"].isNullOrBlank() && s["latest"] != s["current"]) "Update available" else "Up to date"
+        EntityKind.TEXT -> if ("password" in e.features) HIDDEN else s["value"].orEmpty()
         EntityKind.DATETIME -> s["value"]?.toLongOrNull()?.let {
             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault()).format(Date(it * MILLIS))
         } ?: "—"
@@ -215,4 +233,6 @@ internal fun formatGeneric(e: EntityInfo, s: EntityState.Generic): String {
 private const val PERCENT = 100
 private const val HALF = 0.5f
 private const val MAX_STEPS = 1000
+private const val MAX_SPEED_CHIPS = 10
+private const val HIDDEN = "••••••"
 private const val MILLIS = 1000L
