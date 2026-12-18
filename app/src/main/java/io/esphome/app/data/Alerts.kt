@@ -1,6 +1,7 @@
 package io.esphome.app.data
 
 import io.esphome.app.esphome.EntityInfo
+import io.esphome.app.esphome.EntityKind
 import io.esphome.app.esphome.EntityState
 
 /** When an entity's change should notify. */
@@ -10,6 +11,23 @@ enum class AlertTrigger(val label: String) {
     TURNS_OFF("Turns off"),
     ABOVE("Rises above"),
     BELOW("Falls below"),
+    ;
+
+    companion object {
+        private val ON_OFF = setOf(EntityKind.BINARY_SENSOR, EntityKind.SWITCH, EntityKind.LIGHT, EntityKind.FAN, EntityKind.SIREN)
+        private val NUMERIC = setOf(EntityKind.SENSOR, EntityKind.NUMBER)
+
+        /**
+         * The triggers that can ever fire for an entity of [kind], the default first; empty for kinds that report
+         * no state (buttons). Offering "Turns on" for a select or an event would save a rule that stays silent.
+         */
+        fun forKind(kind: EntityKind): List<AlertTrigger> = when (kind) {
+            EntityKind.BUTTON -> emptyList()
+            in ON_OFF -> listOf(TURNS_ON, TURNS_OFF, ANY_CHANGE)
+            in NUMERIC -> listOf(ANY_CHANGE, ABOVE, BELOW)
+            else -> listOf(ANY_CHANGE)
+        }
+    }
 }
 
 /**
@@ -50,12 +68,21 @@ object DefaultAlerts {
  * kept across reconnects, so a change that happened while the link was down fires on the first update of the new
  * session, and one already reported does not fire again. A rule with [AlertRule.onlyWhile] is not judged until that
  * switch has reported, so a change arriving before the switch in a fresh session is held back instead of dropped.
+ *
+ * Event entities have no lasting value: every report is an occurrence, so with [AlertTrigger.ANY_CHANGE] each one
+ * fires, also when it repeats the previous event type. That needs the key of the entity that just reported.
  */
 class AlertEngine {
     private val last = HashMap<String, String>()
 
     @Synchronized
-    fun update(rules: List<AlertRule>, entities: Map<Int, EntityInfo>, states: Map<Int, EntityState>): List<AlertEvent> {
+    fun update(
+        rules: List<AlertRule>,
+        entities: Map<Int, EntityInfo>,
+        states: Map<Int, EntityState>,
+        /** Key of the entity whose report caused this update; null when unknown (then events only fire on a new type). */
+        reported: Int? = null,
+    ): List<AlertEvent> {
         val byObject = entities.values.associateBy { it.objectId }
         val events = mutableListOf<AlertEvent>()
         val held = HashSet<String>()
@@ -69,7 +96,10 @@ class AlertEngine {
             }
             val value = valueOf(state) ?: continue
             val previous = last[rule.objectId]
-            if (previous != null && previous != value && (condition?.on != false) && matches(rule, previous, value)) {
+            if (condition?.on == false) continue
+            if (entity.kind == EntityKind.EVENT && entity.key == reported) {
+                if (rule.trigger == AlertTrigger.ANY_CHANGE) events += AlertEvent(rule, entity.name, "${entity.name}: $value")
+            } else if (previous != null && previous != value && matches(rule, previous, value)) {
                 events += AlertEvent(rule, entity.name, describe(entity, previous, value))
             }
         }

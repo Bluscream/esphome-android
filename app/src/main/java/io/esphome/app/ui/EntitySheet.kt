@@ -29,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,8 +76,10 @@ fun EntitySheet(device: KnownDevice, e: EntityInfo, online: Boolean, pending: Li
                 else -> GenericPanel(device.name, e, state as? EntityState.Generic)
             }
             HorizontalDivider()
-            AlertEditor(device, e)
-            HorizontalDivider()
+            if (AlertTrigger.forKind(e.kind).isNotEmpty()) {
+                AlertEditor(device, e)
+                HorizontalDivider()
+            }
             InfoRow("Entity ID", e.objectId)
             InfoRow("Type", e.kind.name.lowercase().replace('_', ' '))
             if (e.unit.isNotBlank()) InfoRow("Unit", e.unit)
@@ -149,22 +152,22 @@ private fun PressPanel(device: KnownDevice, e: EntityInfo, online: Boolean) {
 
 @Composable
 private fun AlertEditor(device: KnownDevice, e: EntityInfo) {
-    val existing = Repository.alertFor(device.name, e.objectId)
+    // Collected, not read once: the Remove button and the saved values must follow the stored rule.
+    val rules by Repository.alerts.collectAsState()
+    val existing = rules.firstOrNull { it.device == device.name && it.objectId == e.objectId }
+    val triggers = AlertTrigger.forKind(e.kind)
     var enabled by remember(existing) { mutableStateOf(existing != null) }
-    var trigger by remember(existing) { mutableStateOf(existing?.trigger ?: defaultTrigger(e)) }
+    var trigger by remember(existing) { mutableStateOf(existing?.trigger?.takeIf { it in triggers } ?: triggers.first()) }
     var threshold by remember(existing) { mutableStateOf(existing?.threshold?.toString() ?: "0") }
     var onlyWhile by remember(existing) { mutableStateOf(existing?.onlyWhile) }
     var alarm by remember(existing) { mutableStateOf(existing?.alarm ?: false) }
-    val numeric = e.kind == EntityKind.SENSOR
     LabeledSwitch("Alert when state changes", enabled) { on ->
         enabled = on
         if (!on) Repository.setAlert(device.name, e.objectId, null)
     }
     if (!enabled) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        AlertTrigger.entries.filter { numeric || (it != AlertTrigger.ABOVE && it != AlertTrigger.BELOW) }
-            .filter { !numeric || (it != AlertTrigger.TURNS_ON && it != AlertTrigger.TURNS_OFF) }
-            .forEach { t -> FilterChip(selected = trigger == t, onClick = { trigger = t }, label = { Text(t.label) }) }
+        triggers.forEach { t -> FilterChip(selected = trigger == t, onClick = { trigger = t }, label = { Text(t.label) }) }
     }
     if (trigger == AlertTrigger.ABOVE || trigger == AlertTrigger.BELOW) {
         OutlinedTextField(threshold, { threshold = it }, label = { Text("Threshold ${e.unit}".trim()) }, singleLine = true)
@@ -194,8 +197,6 @@ private fun AlertEditor(device: KnownDevice, e: EntityInfo) {
         }
     }
 }
-
-private fun defaultTrigger(e: EntityInfo) = if (e.kind == EntityKind.SENSOR) AlertTrigger.ANY_CHANGE else AlertTrigger.TURNS_ON
 
 private const val NO_EFFECT = "None"
 private const val MIN_BRIGHTNESS = 0.01f

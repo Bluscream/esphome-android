@@ -32,10 +32,11 @@ class EspHomeClient(
     /** Receives the device's own log lines (level, text) when set; subscribes at INFO. */
     private val deviceLog: ((Int, String) -> Unit)? = null,
     /**
-     * Called on the reader thread after every state message with the entities and states known so far. Unlike
-     * [states], which is conflated, this sees each change, so a short pulse (a shock sensor) is never skipped.
+     * Called on the reader thread after every state message with the entities and states known so far and the key
+     * of the entity that just reported. Unlike [states], which is conflated, this sees each change, so a short
+     * pulse (a shock sensor) is never skipped and a repeated event is told apart from no event.
      */
-    private val onStates: ((Map<Int, EntityInfo>, Map<Int, EntityState>) -> Unit)? = null,
+    private val onStates: ((Map<Int, EntityInfo>, Map<Int, EntityState>, Int) -> Unit)? = null,
 ) {
     private val _device = MutableStateFlow<DeviceInfo?>(null)
     private val _entities = MutableStateFlow<Map<Int, EntityInfo>>(emptyMap())
@@ -185,9 +186,11 @@ class EspHomeClient(
             log?.invoke("ignored message type $type (${data.size} bytes)")
             return
         }
-        log?.invoke("state ${_entities.value[state.key]?.objectId ?: state.key}: $state")
+        val info = _entities.value[state.key]
+        // A text entity in password mode reports its content as state; that never belongs in a log.
+        log?.invoke("state ${info?.objectId ?: state.key}: ${if (info != null && "password" in info.features) "(hidden)" else state}")
         _states.update { it + (state.key to state) }
-        onStates?.invoke(_entities.value, _states.value)
+        onStates?.invoke(_entities.value, _states.value, state.key)
     }
 
     companion object {

@@ -52,6 +52,12 @@ class GuardService : Service() {
     private lateinit var settings: AppSettings
     private var wakeLock: PowerManager.WakeLock? = null
 
+    /**
+     * One alert engine per device for the life of the service, not per session: it has to remember the last values
+     * across a reconnect to report a change that happened while the link was down.
+     */
+    private val alertEngines = java.util.concurrent.ConcurrentHashMap<String, AlertEngine>()
+
     override fun onCreate() {
         super.onCreate()
         notifier = Notifier(this)
@@ -254,7 +260,7 @@ class GuardService : Service() {
     private suspend fun session(name: String, psk: ByteArray, found: Found, onReady: () -> Unit): Exception? {
         val host = found.host
         val deviceTag = "ESP/$name".take(MAX_TAG)
-        val alerts = AlertEngine()
+        val alerts = alertEngines.getOrPut(name) { AlertEngine() }
         val client = EspHomeClient(
             host, psk, "ESPHome (${android.os.Build.MODEL})", found.port,
             log = { msg -> Log.d("ESPHomeApi", "$name: $msg") },
@@ -264,9 +270,9 @@ class GuardService : Service() {
             },
             // Straight from the reader, not through the conflated flows below: a pulse shorter than one pass of the
             // mirror would otherwise never reach the alert engine.
-            onStates = { entities, states ->
+            onStates = { entities, states, reported ->
                 val rules = Repository.alerts.value.filter { it.device == name }
-                alerts.update(rules, entities, states).forEach { notifier.alert(it) }
+                alerts.update(rules, entities, states, reported).forEach { notifier.alert(it) }
             },
         )
         GuardState.clients[name] = client

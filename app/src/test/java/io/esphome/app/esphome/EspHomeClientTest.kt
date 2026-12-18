@@ -59,7 +59,7 @@ class EspHomeClientTest {
         suitcase(burst).use { device ->
             val client = EspHomeClient(
                 "127.0.0.1", psk, "test", device.port,
-                onStates = { entities, states ->
+                onStates = { entities, states, _ ->
                     val rules = DefaultAlerts.forDevice("esphome-suitcase", entities.values)
                     alarms += watcher.update(rules, entities, states).map { it.rule.objectId }
                 },

@@ -82,6 +82,29 @@ class AlertEngineTest {
         assertEquals(listOf("Temperature: 20.0 → 21.5 °C"), events.map { it.text })
     }
 
+    /** Regression: two identical events in a row ("press", "press") only alerted once, as their value did not change. */
+    @Test
+    fun everyEventOccurrenceFires() {
+        val doorbell = mapOf(5 to EntityInfo(5, EntityKind.EVENT, "doorbell", "Doorbell", false))
+        val rule = AlertRule(dev, "doorbell", AlertTrigger.ANY_CHANGE)
+        val press = mapOf(5 to EntityState.Generic(5, false, mapOf("value" to "press")))
+        val e = AlertEngine()
+        assertEquals(listOf("Doorbell: press"), e.update(listOf(rule), doorbell, press, reported = 5).map { it.text })
+        assertEquals(1, e.update(listOf(rule), doorbell, press, reported = 5).size)
+        // Another entity reporting must not replay the last event.
+        assertEquals(0, e.update(listOf(rule), doorbell, press, reported = 4).size)
+    }
+
+    /** Regression: "Turns on" was the default for every non-sensor, although it can never fire for e.g. a select. */
+    @Test
+    fun triggersOfferedMatchWhatCanFire() {
+        assertEquals(AlertTrigger.TURNS_ON, AlertTrigger.forKind(EntityKind.BINARY_SENSOR).first())
+        assertEquals(listOf(AlertTrigger.ANY_CHANGE), AlertTrigger.forKind(EntityKind.SELECT))
+        assertEquals(listOf(AlertTrigger.ANY_CHANGE), AlertTrigger.forKind(EntityKind.EVENT))
+        assertTrue(AlertTrigger.ABOVE in AlertTrigger.forKind(EntityKind.NUMBER))
+        assertTrue(AlertTrigger.forKind(EntityKind.BUTTON).isEmpty())
+    }
+
     @Test
     fun turnsOffTrigger() {
         val rule = AlertRule(dev, "buzzer", AlertTrigger.TURNS_OFF)
