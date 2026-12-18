@@ -62,10 +62,10 @@ object JsonCodec {
         when (s) {
             is EntityState.Binary -> o.put("t", "binary").put("on", s.on).put("missing", s.missing)
             is EntityState.Switch -> o.put("t", "switch").put("on", s.on)
-            is EntityState.Sensor -> o.put("t", "sensor").put("value", s.value.toDouble()).put("missing", s.missing)
+            is EntityState.Sensor -> o.put("t", "sensor").put("value", number(s.value)).put("missing", s.missing)
             is EntityState.Text -> o.put("t", "text").put("value", s.value).put("missing", s.missing)
-            is EntityState.Light -> o.put("t", "light").put("on", s.on).put("brightness", s.brightness.toDouble())
-                .put("red", s.red.toDouble()).put("green", s.green.toDouble()).put("blue", s.blue.toDouble())
+            is EntityState.Light -> o.put("t", "light").put("on", s.on).put("brightness", number(s.brightness))
+                .put("red", number(s.red)).put("green", number(s.green)).put("blue", number(s.blue))
                 .put("effect", s.effect)
         }
     }
@@ -75,7 +75,7 @@ object JsonCodec {
         return when (o.getString("t")) {
             "binary" -> EntityState.Binary(key, o.getBoolean("on"), o.optBoolean("missing"))
             "switch" -> EntityState.Switch(key, o.getBoolean("on"))
-            "sensor" -> EntityState.Sensor(key, o.getDouble("value").toFloat(), o.optBoolean("missing"))
+            "sensor" -> EntityState.Sensor(key, if (o.isNull("value")) Float.NaN else o.getDouble("value").toFloat(), o.optBoolean("missing"))
             "text" -> EntityState.Text(key, o.optString("value"), o.optBoolean("missing"))
             "light" -> EntityState.Light(
                 key = key,
@@ -89,6 +89,9 @@ object JsonCodec {
             else -> throw org.json.JSONException("unknown state type")
         }
     }
+
+    /** JSON has no NaN/Infinity and org.json refuses them; ESPHome sensors report NaN for "no reading". */
+    private fun number(value: Float): Any = if (value.isFinite()) value.toDouble() else JSONObject.NULL
 
     private fun command(c: PendingCommand): JSONObject {
         val o = JSONObject().put("device", c.device).put("objectId", c.objectId).put("createdAt", c.createdAt)

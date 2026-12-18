@@ -37,6 +37,9 @@ object Commands {
         val client = liveClient(cmd.device)
         if (client == null) {
             Repository.enqueue(cmd)
+            // The device may have come up in between, after its session already flushed the queue; without this
+            // the command would sit there until the next reconnect.
+            liveClient(cmd.device)?.let { live -> scope.launch { flush(cmd.device, live) } }
             return
         }
         scope.launch {
@@ -44,7 +47,11 @@ object Commands {
         }
     }
 
-    /** Applies every queued command for [device] over [client]; failed ones stay queued. Returns how many went out. */
+    /**
+     * Applies every queued command for [device] over [client]; failed ones stay queued. Returns how many went out.
+     * Synchronized so two flushes cannot both send the same queued command.
+     */
+    @Synchronized
     fun flush(device: String, client: EspHomeClient): Int {
         val pending = QueueLogic.forDevice(Repository.queue.value, device)
         var sent = 0

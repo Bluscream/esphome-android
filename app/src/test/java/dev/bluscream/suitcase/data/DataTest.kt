@@ -76,6 +76,23 @@ class DataTest {
         assertEquals(listOf(d), JsonCodec.devices(JsonCodec.devices(listOf(d))))
     }
 
+    /** Regression: org.json throws on NaN, which a sensor without a reading reports; saving the registry crashed. */
+    @Test
+    fun nonFiniteReadingsSurviveJson() {
+        val d = KnownDevice(
+            name = dev,
+            states = mapOf(
+                1 to EntityState.Sensor(1, Float.NaN, false),
+                2 to EntityState.Sensor(2, Float.POSITIVE_INFINITY, false),
+                3 to EntityState.Light(3, true, Float.NaN, 1f, 0f, 0f, ""),
+            ),
+        )
+        val back = JsonCodec.devices(JsonCodec.devices(listOf(d))).single()
+        assertEquals(EntityState.Sensor(1, Float.NaN, false), back.states[1])
+        assertEquals(EntityState.Sensor(2, Float.NaN, false), back.states[2])
+        assertEquals(EntityState.Light(3, true, 1f, 1f, 0f, 0f, ""), back.states[3])
+    }
+
     @Test
     fun brokenJsonIsSkippedNotFatal() {
         assertEquals(emptyList<PendingCommand>(), JsonCodec.queue("not json"))

@@ -19,6 +19,7 @@ import java.io.IOException
 object Repository {
     private const val TAG = "SuitcaseRepo"
     private const val STATE_SAVE_MS = 5_000L
+    private const val SEEN_SAVE_MS = 60_000L
 
     private val _devices = MutableStateFlow<Map<String, KnownDevice>>(emptyMap())
     private val _queue = MutableStateFlow<List<PendingCommand>>(emptyList())
@@ -57,8 +58,16 @@ object Repository {
     }
 
     /** A hotspot probe found an ESPHome device. */
-    fun seen(name: String, ip: String, mac: String, via: String) = edit(name) {
-        it.copy(lastIp = ip, mac = mac.ifBlank { it.mac }, lastSeen = now(), foundVia = it.foundVia.ifBlank { via })
+    fun seen(name: String, ip: String, mac: String, via: String) {
+        var changed = false
+        _devices.update { all ->
+            val old = all[name] ?: KnownDevice(name)
+            val new = old.copy(lastIp = ip, mac = mac.ifBlank { old.mac }, lastSeen = now(), foundVia = old.foundVia.ifBlank { via })
+            changed = new != old.copy(lastSeen = new.lastSeen)
+            all + (name to new)
+        }
+        // Called on every hotspot check; a bare "still there" is not worth a flash write each time.
+        if (changed || now() - lastStateSave >= SEEN_SAVE_MS) saveDevices()
     }
 
     fun forget(name: String) {
@@ -91,10 +100,10 @@ object Repository {
 
     private fun saveDevices() {
         lastStateSave = now()
-        write(DEVICES, JsonCodec.devices(_devices.value.values))
+        write(DEVICES) { JsonCodec.devices(_devices.value.values) }
     }
 
-    private fun saveQueue() = write(QUEUE, JsonCodec.queue(_queue.value))
+    private fun saveQueue() = write(QUEUE) { JsonCodec.queue(_queue.value) }
 
     private fun read(file: File): String = try {
         if (file.exists()) file.readText() else "[]"
@@ -103,12 +112,16 @@ object Repository {
         "[]"
     }
 
+    /**
+     * [json] is evaluated under the lock: two concurrent saves then always leave the newer snapshot on disk, so a
+     * command that was already sent cannot reappear in the queue file and be sent again after a restart.
+     */
     @Synchronized
-    private fun write(name: String, json: String) {
+    private fun write(name: String, json: () -> String) {
         val d = dir ?: return
         try {
             val tmp = File(d, "$name.tmp")
-            tmp.writeText(json)
+            tmp.writeText(json())
             if (!tmp.renameTo(File(d, name))) Log.w(TAG, "cannot replace $name")
         } catch (e: IOException) {
             Log.w(TAG, "cannot write $name", e)
