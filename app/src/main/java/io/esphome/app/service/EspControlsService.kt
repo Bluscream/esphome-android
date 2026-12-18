@@ -25,10 +25,13 @@ import io.esphome.app.esphome.EntityState
 import io.esphome.app.esphome.ExtendedEntities
 import io.esphome.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.Flow
 import java.util.function.Consumer
@@ -55,42 +58,59 @@ class EspControlsService : ControlsProviderService() {
         val controls = Repository.devices.value.values.flatMap { d ->
             d.entities.values.filter { kindOf(it) != null }.map { e -> stateless(d, e) }
         }
-        var index = 0
-        var done = false
         subscriber.onSubscribe(object : Flow.Subscription {
+            private var index = 0
+            private var finished = false
+
+            // request and cancel arrive on binder threads; nothing may be signalled after cancel or onComplete.
+            @Synchronized
             override fun request(n: Long) {
                 var left = n
-                while (left-- > 0 && index < controls.size) subscriber.onNext(controls[index++])
-                if (index >= controls.size && !done) {
-                    done = true
+                while (!finished && left-- > 0 && index < controls.size) subscriber.onNext(controls[index++])
+                if (!finished && index >= controls.size) {
+                    finished = true
                     subscriber.onComplete()
                 }
             }
 
+            @Synchronized
             override fun cancel() {
-                done = true
+                finished = true
             }
         })
     }
 
+    /**
+     * Streams the requested controls for as long as the panel is open. A control is sent again only when what it
+     * shows changed: the registry updates with every sensor reading of every device, and repeating all controls
+     * each time floods System UI. Ids that no longer resolve are answered as "not found" instead of never.
+     */
     override fun createPublisherFor(controlIds: List<String>): Flow.Publisher<Control> = Flow.Publisher { subscriber ->
-        var job: Job? = null
-        subscriber.onSubscribe(object : Flow.Subscription {
-            override fun request(n: Long) {
-                if (job != null) return
-                // Streams every change of the requested entities for as long as the panel is open.
-                job = scope.launch {
-                    Repository.devices.collect { devices ->
-                        controlIds.forEach { id -> find(devices, id)?.let { (d, e) -> subscriber.onNext(stateful(d, e)) } }
-                    }
+        val online = GuardState.status.map { s -> s.devices.values.filter { it.link == Link.CONNECTED }.mapTo(HashSet()) { it.name } }
+            .distinctUntilChanged()
+        // Lazy: started by the first request, and cancel works whether or not it ever started.
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val sent = HashMap<String, Any>()
+            combine(Repository.devices, online) { devices, up -> devices to up }.collect { (devices, up) ->
+                for (id in controlIds) {
+                    val found = find(devices, id)
+                    val shown: Any = found?.let { (d, e) -> Shown(d.title, e, d.states[e.key], d.name in up) } ?: MISSING
+                    if (sent.put(id, shown) == shown) continue
+                    subscriber.onNext(if (found == null) missing(id) else stateful(found.first, found.second, found.first.name in up))
                 }
             }
-
-            override fun cancel() {
-                job?.cancel()
+        }
+        subscriber.onSubscribe(object : Flow.Subscription {
+            override fun request(n: Long) {
+                job.start()
             }
+
+            override fun cancel() = job.cancel()
         })
     }
+
+    /** Everything a stateful control is built from; equal means the control would look the same. */
+    private data class Shown(val title: String, val entity: EntityInfo, val state: EntityState?, val online: Boolean)
 
     override fun performControlAction(controlId: String, action: ControlAction, consumer: Consumer<Int>) {
         val (device, entity) = find(Repository.devices.value, controlId) ?: run {
@@ -126,17 +146,33 @@ class EspControlsService : ControlsProviderService() {
             .setTitle(e.name).setSubtitle(d.title).setZone(d.title).setDeviceType(kindOf(e) ?: DeviceTypes.TYPE_GENERIC_ON_OFF)
             .build()
 
-    private fun stateful(d: KnownDevice, e: EntityInfo): Control {
+    private fun stateful(d: KnownDevice, e: EntityInfo, online: Boolean): Control {
         val state = d.states[e.key]
-        val online = GuardState.status.value.online(d.name)
-        return Control.StatefulBuilder(controlId(d, e), openApp())
+        val builder = Control.StatefulBuilder(controlId(d, e), openApp())
             .setTitle(e.name).setSubtitle(d.title).setZone(d.title)
             .setDeviceType(kindOf(e) ?: DeviceTypes.TYPE_GENERIC_ON_OFF)
-            .setStatus(if (e.key in d.states) Control.STATUS_OK else Control.STATUS_NOT_FOUND)
-            .setStatusText(if (online) describe(e, state) else "Offline · ${describe(e, state)}")
-            .setControlTemplate(template(e, state))
-            .build()
+        return try {
+            builder
+                // Buttons never report a state; anything else without one has simply not been heard from yet.
+                .setStatus(if (state != null || e.kind == EntityKind.BUTTON) Control.STATUS_OK else Control.STATUS_UNKNOWN)
+                .setStatusText(if (online) describe(e, state) else "Offline · ${describe(e, state)}")
+                .setControlTemplate(template(e, state))
+                .build()
+        } catch (invalid: IllegalArgumentException) {
+            // The templates validate their numbers; this runs in a coroutine, where an escaping exception would
+            // take the whole app down over one odd entity.
+            Log.w(TAG, "cannot build the control for ${d.name}", invalid)
+            builder.setStatus(Control.STATUS_ERROR).build()
+        }
     }
+
+    private fun missing(controlId: String): Control = Control.StatefulBuilder(controlId, openApp())
+        .setTitle(controlId.substringAfter(SEPARATOR)).setSubtitle(controlId.substringBefore(SEPARATOR))
+        .setStatus(Control.STATUS_NOT_FOUND)
+        .build()
+
+    private fun range(id: String, bounds: RangeValues, format: String) =
+        RangeTemplate(id, bounds.min, bounds.max, bounds.value, bounds.step, format)
 
     private fun template(e: EntityInfo, state: EntityState?): ControlTemplate {
         val id = e.objectId
@@ -149,19 +185,15 @@ class EspControlsService : ControlsProviderService() {
         return when (e.kind) {
             EntityKind.LIGHT -> ToggleRangeTemplate(
                 id, ControlButton(on, "Toggle"),
-                RangeTemplate(
-                    "$id.brightness", 0f, PERCENT, (((state as? EntityState.Light)?.brightness ?: 1f) * PERCENT).coerceIn(0f, PERCENT),
-                    1f, "%.0f%%",
-                ),
+                range("$id.brightness", RangeValues.of(0f, PERCENT, ((state as? EntityState.Light)?.brightness ?: 1f) * PERCENT, 1f), "%.0f%%"),
             )
             EntityKind.NUMBER -> {
                 val v = (state as? EntityState.Generic)?.get("value")?.toFloatOrNull() ?: e.min
-                val max = if (e.max > e.min) e.max else e.min + 1f
-                RangeTemplate(id, e.min, max, v.coerceIn(e.min, max), if (e.step > 0f) e.step else 1f, "%.1f ${e.unit}".trim())
+                range(id, RangeValues.of(e.min, e.max, v, e.step), RangeValues.format(e.unit))
             }
             EntityKind.COVER, EntityKind.VALVE -> {
                 val pos = ((state as? EntityState.Generic)?.get("position")?.toFloatOrNull() ?: 0f) * PERCENT
-                RangeTemplate(id, 0f, PERCENT, pos.coerceIn(0f, PERCENT), 1f, "%.0f%%")
+                range(id, RangeValues.of(0f, PERCENT, pos, 1f), "%.0f%%")
             }
             EntityKind.BUTTON -> StatelessTemplate(id)
             else -> ToggleTemplate(id, ControlButton(on, "Toggle"))
@@ -186,6 +218,7 @@ class EspControlsService : ControlsProviderService() {
         const val TAG = "ESPHomeControls"
         const val SEPARATOR = "/"
         const val PERCENT = 100f
+        val MISSING = Any()
 
         /** Device Controls type for the entities offered there; null = not offered (sensors, text, …). */
         fun kindOf(e: EntityInfo): Int? = when (e.kind) {
@@ -200,5 +233,22 @@ class EspControlsService : ControlsProviderService() {
             EntityKind.BUTTON -> if (e.diagnostic) null else DeviceTypes.TYPE_GENERIC_ON_OFF
             else -> null
         }
+    }
+}
+
+/**
+ * Numbers a RangeTemplate accepts. It throws unless min <= value <= max and step > 0, and a device can report
+ * anything: NaN or infinite limits, max below min, a state outside its own range, a zero step.
+ */
+internal data class RangeValues(val min: Float, val max: Float, val value: Float, val step: Float) {
+    companion object {
+        fun of(min: Float, max: Float, value: Float, step: Float): RangeValues {
+            val lo = if (min.isFinite()) min else 0f
+            val hi = if (max.isFinite() && max > lo) max else lo + 1f
+            return RangeValues(lo, hi, if (value.isFinite()) value.coerceIn(lo, hi) else lo, if (step.isFinite() && step > 0f) step else 1f)
+        }
+
+        /** Format string for a value with [unit]; the unit is literal text, so its `%` (the usual one) is escaped. */
+        fun format(unit: String): String = "%.1f ${unit.replace("%", "%%")}".trim()
     }
 }
