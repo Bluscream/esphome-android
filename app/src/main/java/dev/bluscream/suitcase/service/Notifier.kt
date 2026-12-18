@@ -16,6 +16,7 @@ import dev.bluscream.suitcase.ui.MainActivity
 
 class Notifier(private val context: Context) {
     private val manager = context.getSystemService(NotificationManager::class.java)
+    private var stopped = false
 
     init {
         val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
@@ -42,8 +43,20 @@ class Notifier(private val context: Context) {
         builder(ALARM, "Suitcase alarm!", reason)
             .setCategory(Notification.CATEGORY_ALARM)
             .setFullScreenIntent(openApp(), true)
-            .build(),
+            .build()
+            // Keeps ringing until the notification is seen: a single chime in a pocket is easy to miss.
+            .apply { flags = flags or Notification.FLAG_INSISTENT },
     )
+
+    /**
+     * Ends status updates for good. The service's coroutines are cancelled asynchronously; one of them posting
+     * a status after the service is gone would leave a stuck ongoing notification behind.
+     */
+    @Synchronized
+    fun shutDown() {
+        stopped = true
+        manager.cancel(STATUS_ID)
+    }
 
     fun connectionLost(detail: String) = post(LINK_ID, builder(LINK, "Suitcase disconnected", detail).build())
 
@@ -68,11 +81,12 @@ class Notifier(private val context: Context) {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    @Synchronized
     private fun post(id: Int, notification: Notification) {
         // Below Android 13 notifications need no runtime permission.
         val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (allowed) {
+        if (allowed && !(stopped && id == STATUS_ID)) {
             manager.notify(id, notification)
         }
     }
@@ -86,5 +100,12 @@ class Notifier(private val context: Context) {
         private const val LINK = "link"
         private const val ALARM = "alarm"
         private const val RESTORED_TIMEOUT_MS = 60_000L
+
+        /** Whether an alarm would actually reach the user: notifications allowed and the alarm channel not muted. */
+        fun alarmsEnabled(context: Context): Boolean {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            return manager.areNotificationsEnabled() &&
+                manager.getNotificationChannel(ALARM)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
     }
 }

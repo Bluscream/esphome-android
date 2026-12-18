@@ -29,6 +29,12 @@ data class Config(
     val logsTab: Boolean = false,
 ) {
     val complete: Boolean get() = deviceName.isNotBlank() && apiKey.isNotBlank()
+
+    /**
+     * The part the guard service acts on. UI-only switches are normalised away, so that toggling the Logs tab
+     * does not count as a new configuration and tear down a working session.
+     */
+    fun forGuard(): Config = copy(serviceEnabled = true, logsTab = false)
 }
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore(name = "settings")

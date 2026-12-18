@@ -6,6 +6,11 @@ import org.junit.Test
 
 class FoundTest {
     @Test
+    fun sweepsEagerlyAtFirstThenOnlyNowAndThen() {
+        assertEquals(listOf(0, 1, 2, 6, 12, 18), (0..20).filter { SearchPolicy.sweep(it) })
+    }
+
+    @Test
     fun blankMeansDiscover() {
         assertNull(Found.manual("  "))
     }

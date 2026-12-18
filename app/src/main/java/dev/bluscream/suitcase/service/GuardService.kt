@@ -12,6 +12,7 @@ import dev.bluscream.suitcase.data.Commands
 import dev.bluscream.suitcase.data.Repository
 import dev.bluscream.suitcase.discovery.DeviceFinder
 import dev.bluscream.suitcase.discovery.Found
+import dev.bluscream.suitcase.discovery.SearchPolicy
 import dev.bluscream.suitcase.esphome.EspHomeClient
 import dev.bluscream.suitcase.esphome.InvalidKeyException
 import dev.bluscream.suitcase.esphome.NoiseInitiator
@@ -34,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -66,20 +68,30 @@ class GuardService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(Notifier.STATUS_ID, notifier.status("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        try {
+            startForeground(Notifier.STATUS_ID, notifier.status("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException (API 31+): a sticky restart while the app is in the
+            // background and not battery-exempt. Guarding without the foreground status beats crashing.
+            Log.w(TAG, "cannot enter the foreground", e)
+        }
         // A dropped socket must be noticed and an alarm delivered with the screen off.
         wakeLock = wakeLock ?: getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "suitcase:guard")
             .apply { acquire() }
         if (job == null) {
             scope.launch(Dispatchers.IO) { BatteryExemptions.apply(packageName) }
-            job = scope.launch { settings.config.distinctUntilChanged().collectLatest { supervise(it) } }
+            // IO: the loops make blocking Shizuku and socket calls, which would starve the small Default pool.
+            job = scope.launch(Dispatchers.IO) {
+                settings.config.map { it.forGuard() }.distinctUntilChanged().collectLatest { supervise(it) }
+            }
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         scope.cancel()
+        notifier.shutDown()
         GuardState.client?.close()
         GuardState.client = null
         GuardState.update { Status() }
@@ -96,21 +108,25 @@ class GuardService : Service() {
         connectLoop(config)
     }
 
-    /** Lists hotspot clients and names the ESPHome ones; names are cached per MAC so each device is probed once. */
-    private suspend fun listClients(net: LocalNet, espNames: MutableMap<String, String?>): List<ClientInfo> =
-        hotspot.clients(net).map { c ->
-            val name = if (espNames.containsKey(c.mac)) espNames[c.mac] else finder.probe(c.ip).also { espNames[c.mac] = it }
+    /** Lists hotspot clients and names the ESPHome ones (see [ProbeCache]). */
+    private suspend fun listClients(net: LocalNet, probes: ProbeCache): List<ClientInfo> {
+        val clients = hotspot.clients(net)
+        probes.retain(clients.mapTo(HashSet()) { it.mac })
+        return clients.map { c ->
+            if (probes.shouldProbe(c.mac)) probes.record(c.mac, finder.probe(c.ip))
+            val name = probes.name(c.mac)
             if (name != null) Repository.seen(name, c.ip, c.mac, "hotspot client")
             ClientInfo(c, name)
         }
+    }
 
     private suspend fun keepHotspot(config: Config) {
-        val espNames = HashMap<String, String?>()
+        val probes = ProbeCache()
         var wasUp: Boolean? = null
         var downChecks = 0
         while (true) {
             try {
-                val up = checkHotspot(espNames)
+                val up = checkHotspot(probes)
                 if (up) {
                     downChecks = 0
                     if (wasUp == false) notifier.clearHotspotDown()
@@ -124,6 +140,8 @@ class GuardService : Service() {
                         val r = hotspot.start(config.ssid, config.password)
                         Log.i(TAG, "hotspot start: ${r.message}")
                         if (!r.ok) GuardState.update { s -> s.copy(message = "Hotspot: ${r.message}") }
+                        // Give this attempt two checks to show up before trying again.
+                        downChecks = 0
                     }
                 }
                 wasUp = up
@@ -138,11 +156,11 @@ class GuardService : Service() {
     }
 
     /** Refreshes hotspot, Wi-Fi and client state; returns whether the hotspot is up. */
-    private suspend fun checkHotspot(espNames: MutableMap<String, String?>): Boolean {
+    private suspend fun checkHotspot(probes: ProbeCache): Boolean {
         val shizuku = ShizukuShell.status()
         val up = hotspot.current()
         GuardState.update { it.copy(hotspot = up, station = hotspot.station(), shizuku = shizuku) }
-        val clients = if (up != null) listClients(up, espNames) else emptyList()
+        val clients = if (up != null) listClients(up, probes) else emptyList()
         GuardState.update { it.copy(clients = clients) }
         return up != null
     }
@@ -154,32 +172,53 @@ class GuardService : Service() {
             setLink(Link.NEEDS_SETUP, e.message ?: "Invalid API key")
             return
         }
-        var wasConnected = false
         val watcher = AlarmWatcher()
-        while (scope.isActive) {
+        var wasConnected = false
+        var searches = 0
+
+        /** One search-and-session round; returns how long to wait before the next, or null to give up. */
+        suspend fun round(): Long? {
             GuardState.update { it.copy(host = null, foundVia = null, device = null) }
             setLink(Link.SEARCHING, "Looking for ${config.deviceName}")
             val nets = listOfNotNull(hotspot.current(), hotspot.station())
             val candidates = GuardState.status.value.clients
                 .sortedBy { !it.client.looksLikeEsp }
                 .map { it.client.ip }
-            val found = Found.manual(config.manualAddress) ?: finder.find(config.deviceName, nets, candidates)
+            val found = Found.manual(config.manualAddress)
+                ?: finder.find(config.deviceName, nets, candidates, sweep = SearchPolicy.sweep(searches++))
             if (found == null) {
                 setLink(Link.SEARCHING, "Not found on ${nets.joinToString { it.iface }.ifBlank { "any network" }}")
-                delay(SEARCH_RETRY_MS)
-                continue
+                return SEARCH_RETRY_MS
             }
             GuardState.update { it.copy(host = found.host, foundVia = found.via) }
             setLink(Link.CONNECTING, "Connecting to ${found.host}")
-            val failure = session(config, psk, found, watcher) { if (!wasConnected) notifier.connectionRestored(found.host); wasConnected = true }
+            val failure = session(config, psk, found, watcher) {
+                if (!wasConnected) notifier.connectionRestored(found.host)
+                wasConnected = true
+                searches = 0
+            }
             if (failure is InvalidKeyException) {
                 setLink(Link.NEEDS_SETUP, "API key rejected by the device")
-                return
+                return null
             }
             if (wasConnected) notifier.connectionLost(failure?.message ?: "Device closed the connection")
             wasConnected = false
             setLink(Link.RETRYING, failure?.message ?: "Disconnected")
-            delay(RECONNECT_DELAY_MS)
+            return RECONNECT_DELAY_MS
+        }
+
+        while (true) {
+            val pause = try {
+                round()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                // Discovery leans on NSD and Shizuku, which fail in undocumented ways; the guard must outlive them.
+                Log.w(TAG, "connect round failed", e)
+                setLink(Link.RETRYING, e.message ?: e.javaClass.simpleName)
+                RECONNECT_DELAY_MS
+            }
+            delay(pause ?: return)
         }
     }
 
@@ -191,9 +230,11 @@ class GuardService : Service() {
             host, psk, "Suitcase Guard (${android.os.Build.MODEL})", found.port,
             log = { msg -> Log.d("SuitcaseApi", msg) },
             deviceLog = { level, text -> Log.println(logPriority(level), deviceTag, text) },
+            // Straight from the reader, not through the conflated flows below: a shock pulse shorter than one
+            // pass of the mirror would otherwise never reach the watcher.
+            onStates = { entities, states -> watcher.update(entities, states).forEach { notifier.alarm(it) } },
         )
         GuardState.client = client
-        watcher.reset()
         return try {
             coroutineScope {
                 var recorded = false
@@ -211,7 +252,6 @@ class GuardService : Service() {
                             Repository.sessionStates(device.name, states)
                             setLink(Link.CONNECTED, "Connected to ${device.friendlyName.ifBlank { host }}")
                             onReady()
-                            watcher.update(entities, states).forEach { notifier.alarm(it) }
                         }
                     }.collect {}
                 }
@@ -222,6 +262,10 @@ class GuardService : Service() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
+            e
+        } catch (e: RuntimeException) {
+            // Returned like a link failure so the loss is still reported and the loop reconnects.
+            Log.w(TAG, "session failed", e)
             e
         } finally {
             client.close()
@@ -239,6 +283,8 @@ class GuardService : Service() {
     }
 
     private fun setLink(link: Link, message: String) {
+        // Coroutines still unwinding after onDestroy must not write a stale state over the reset one.
+        if (!scope.isActive) return
         val previous = GuardState.status.value
         if (previous.link == link && previous.message == message) return
         GuardState.update { it.copy(link = link, message = message) }

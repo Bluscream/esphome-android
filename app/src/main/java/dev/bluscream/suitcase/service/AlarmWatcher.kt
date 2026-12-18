@@ -24,20 +24,22 @@ object SuitcaseEntities {
 
 /**
  * Turns state updates into alarm events: the shock sensor going on, or the buzzer starting, while armed.
- * The first update after (re)connecting only primes the watcher, so a reconnect does not re-fire old alarms.
+ *
+ * The very first update only primes the watcher, so starting the guard next to an already sounding suitcase does
+ * not fire. What it has seen is kept across reconnects: an alarm that started while the link was down fires on
+ * the first complete update of the new session, and one that was already reported does not fire again.
  */
 class AlarmWatcher {
     private var lastShock: Boolean? = null
     private var lastBuzzer: Boolean? = null
 
-    fun reset() {
-        lastShock = null
-        lastBuzzer = null
-    }
-
-    /** Returns the reasons for alarms that started with this update (usually empty). */
+    /** Returns the reasons for alarms that started with this update (usually empty). Safe to call from any thread. */
+    @Synchronized
     fun update(entities: Map<Int, EntityInfo>, states: Map<Int, EntityState>): List<String> {
-        val armed = SuitcaseEntities.armed(entities)?.let { (states[it.key] as? EntityState.Switch)?.on } ?: false
+        val armedEntity = SuitcaseEntities.armed(entities)
+        // States arrive one by one after connecting. Until the armed switch has reported, a shock or buzzer state
+        // can neither be judged nor remembered, or an alarm raised during a link gap would be swallowed.
+        val armed = if (armedEntity == null) false else (states[armedEntity.key] as? EntityState.Switch)?.on ?: return emptyList()
         val shock = SuitcaseEntities.shock(entities)?.let { (states[it.key] as? EntityState.Binary)?.on }
         val buzzer = SuitcaseEntities.buzzer(entities)?.let { (states[it.key] as? EntityState.Switch)?.on }
         val events = mutableListOf<String>()

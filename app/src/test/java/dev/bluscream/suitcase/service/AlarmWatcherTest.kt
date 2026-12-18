@@ -34,11 +34,41 @@ class AlarmWatcherTest {
     }
 
     @Test
-    fun doesNotRefireOnReconnectWithAlarmAlreadyActive() {
+    fun firstSnapshotOnlyPrimes() {
         val w = AlarmWatcher()
-        w.reset()
-        // First snapshot after a reconnect already shows the alarm: priming only, no duplicate notification.
         assertEquals(emptyList<String>(), w.update(entities, states(armed = true, buzzer = true, shock = true)))
+    }
+
+    /** Regression: the watcher used to be reset per session, so an alarm that began during a link gap was never reported. */
+    @Test
+    fun firesForAlarmThatStartedWhileDisconnected() {
+        val w = AlarmWatcher()
+        w.update(entities, states(armed = true, buzzer = false, shock = false))
+        // Reconnect: the new session delivers states one at a time, buzzer before the armed switch.
+        assertEquals(emptyList<String>(), w.update(entities, mapOf(2 to EntityState.Switch(2, true))))
+        assertEquals(
+            listOf("Buzzer sounding"),
+            w.update(entities, mapOf(2 to EntityState.Switch(2, true), 1 to EntityState.Switch(1, true))),
+        )
+    }
+
+    @Test
+    fun doesNotRefireOnReconnectWithAlarmAlreadyReported() {
+        val w = AlarmWatcher()
+        w.update(entities, states(armed = true, buzzer = false, shock = false))
+        assertEquals(listOf("Buzzer sounding"), w.update(entities, states(armed = true, buzzer = true, shock = false)))
+        // Same picture again from a fresh session: nothing new.
+        assertEquals(emptyList<String>(), w.update(entities, mapOf(1 to EntityState.Switch(1, true))))
+        assertEquals(emptyList<String>(), w.update(entities, states(armed = true, buzzer = true, shock = false)))
+    }
+
+    @Test
+    fun firesAgainForEachNewShock() {
+        val w = AlarmWatcher()
+        w.update(entities, states(armed = true, buzzer = false, shock = false))
+        assertEquals(listOf("Shock detected"), w.update(entities, states(armed = true, buzzer = false, shock = true)))
+        assertEquals(emptyList<String>(), w.update(entities, states(armed = true, buzzer = false, shock = false)))
+        assertEquals(listOf("Shock detected"), w.update(entities, states(armed = true, buzzer = false, shock = true)))
     }
 
     @Test

@@ -42,6 +42,18 @@ data class Found(val host: String, val via: String, val port: Int = EspHomeClien
     }
 }
 
+/**
+ * How often the search does its expensive part. A suitcase that is away for hours would otherwise have the phone
+ * open ~250 sockets per network every round, around the clock.
+ */
+object SearchPolicy {
+    private const val EAGER_ROUNDS = 3
+    private const val SWEEP_EVERY = 6
+
+    /** Whether search round [round] (0-based, counted since the device was last connected) sweeps the subnets. */
+    fun sweep(round: Int): Boolean = round < EAGER_ROUNDS || round % SWEEP_EVERY == 0
+}
+
 /** Locates the ESP by name: mDNS first, then a scan of the given /24 networks for port 6053. */
 class DeviceFinder(private val context: Context) {
     /**
@@ -49,11 +61,12 @@ class DeviceFinder(private val context: Context) {
      * with a long timeout before mDNS and the slow full sweep, because an ESP8266 behind a phone hotspot often
      * needs well over a second to accept a connection.
      */
-    suspend fun find(deviceName: String, nets: List<LocalNet>, candidates: List<String> = emptyList()): Found? {
+    suspend fun find(deviceName: String, nets: List<LocalNet>, candidates: List<String> = emptyList(), sweep: Boolean = true): Found? {
         for (ip in candidates) {
             if (probe(ip, CANDIDATE_TIMEOUT_MS) == deviceName) return Found(ip, "hotspot client")
         }
         mdns(deviceName)?.let { return Found(it, "mDNS") }
+        if (!sweep) return null
         for (net in nets) {
             scan(deviceName, net)?.let { return Found(it, "scan of ${net.iface}") }
         }
