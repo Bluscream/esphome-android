@@ -207,7 +207,7 @@ class GuardService : Service() {
                         continue
                     }
                     if (sessions[name]?.isActive == true) continue
-                    sessions[name] = launch { runDevice(config, name, where) }
+                    sessions[name] = launch { runDeviceGuarded(config, name, where) }
                 }
                 setLink(Link.SEARCHING, summary())
             } catch (e: CancellationException) {
@@ -224,6 +224,29 @@ class GuardService : Service() {
         val s = GuardState.status.value
         val known = Repository.devices.value.size
         return "${s.onlineCount} of $known device${if (known == 1) "" else "s"} online"
+    }
+
+    /**
+     * Keeps one device's trouble to itself: an unexpected failure must not cancel the other sessions through the
+     * shared scope, and a session ended by a restart (new settings) must not leave the device shown as connected.
+     */
+    private suspend fun runDeviceGuarded(config: Config, name: String, found: Found) {
+        try {
+            runDevice(config, name, found)
+        } catch (e: CancellationException) {
+            markDisconnected(name, found)
+            throw e
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "handling $name failed", e)
+            markDisconnected(name, found)
+        }
+    }
+
+    private fun markDisconnected(name: String, found: Found) {
+        // After onDestroy the state was already reset; an unwinding coroutine must not write into it.
+        if (!scope.isActive) return
+        if (GuardState.status.value.devices[name]?.link == Link.NEEDS_KEY) return
+        GuardState.setDevice(DeviceLink(name, Link.RETRYING, found.host, found.via, "Disconnected"))
     }
 
     /** One device's session from connect to disconnect, with its alerts, queue flush and notifications. */
