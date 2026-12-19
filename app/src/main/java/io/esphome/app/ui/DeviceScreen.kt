@@ -70,13 +70,13 @@ import java.util.Locale
 
 /** One device: a compact info header, then its entities as Home-Assistant-style rows with quick actions. */
 @Composable
-fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand>, otaPassword: String = "") {
+fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand>, otaPassword: String = "", web: WebLogin = WebLogin()) {
     val online = isOnline(status, device)
     val pending = queue.filter { it.device == device.name }
     val alerts by Repository.alerts.collectAsState()
     var open by remember { mutableStateOf<Int?>(null) }
     var changingKey by remember(device.name) { mutableStateOf(false) }
-    DeviceHeader(device, online, pending.size) { changingKey = true }
+    DeviceHeader(device, online, pending.size, web) { changingKey = true }
     val needsKey by Repository.needsKey.collectAsState()
     if (device.name in needsKey || changingKey) KeyPrompt(device, changing = device.name !in needsKey) { changingKey = false }
     if (device.entities.isEmpty()) {
@@ -129,7 +129,7 @@ private fun reconnect(device: String) {
 }
 
 @Composable
-private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, changeKey: () -> Unit) {
+private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web: WebLogin, changeKey: () -> Unit) {
     val context = LocalContext.current
     var details by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth()) {
@@ -155,7 +155,7 @@ private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, chan
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (online && device.webPort > 0 && device.lastIp.isNotBlank() && device.foundVia != "manual address") {
                     OutlinedButton(onClick = {
-                        val url = if (device.webPort == HTTP_PORT) "http://${device.lastIp}/" else "http://${device.lastIp}:${device.webPort}/"
+                        val url = web.url(device.lastIp, device.webPort)
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
                         } catch (_: android.content.ActivityNotFoundException) {
@@ -311,6 +311,5 @@ private fun tintFor(state: EntityState?) = when {
 
 private val CONTROL_KINDS = EntityKind.entries.toSet() - setOf(EntityKind.SENSOR, EntityKind.BINARY_SENSOR, EntityKind.TEXT_SENSOR, EntityKind.EVENT)
 private val DANGEROUS = listOf("restart", "shutdown", "factory_reset", "safe_mode")
-private const val HTTP_PORT = 80
 private const val PERCENT = 100
 private const val MAX_LABEL = 24

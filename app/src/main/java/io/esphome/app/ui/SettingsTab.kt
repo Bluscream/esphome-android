@@ -52,6 +52,8 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
     val key = remember(initial.apiKey) { TextFieldState(initial.apiKey) }
     val ota = remember(initial.otaPassword) { TextFieldState(initial.otaPassword) }
     val ap = remember(initial.apPassword) { TextFieldState(initial.apPassword) }
+    var webUser by remember(initial.webUser) { mutableStateOf(initial.webUser) }
+    val webPassword = remember(initial.webPassword) { TextFieldState(initial.webPassword) }
     var keep by remember(initial.keepHotspot) { mutableStateOf(initial.keepHotspot) }
     var address by remember(initial.manualAddress) { mutableStateOf(initial.manualAddress) }
     var saved by remember { mutableStateOf(false) }
@@ -70,6 +72,16 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
         )
         LabeledSwitch("Keep hotspot running (Shizuku)", keep) { keep = it; saved = false }
         OutlinedSecureTextField(ota, Modifier.fillMaxWidth(), label = { Text("Default OTA password") })
+        OutlinedTextField(
+            webUser, { webUser = it; saved = false }, Modifier.fillMaxWidth(),
+            label = { Text("Web interface user (optional)") }, singleLine = true,
+        )
+        OutlinedSecureTextField(webPassword, Modifier.fillMaxWidth(), label = { Text("Web interface password") })
+        Text(
+            "Default `web_server: auth:` login. \"Web interface\" links then open as user:password@device, so the " +
+                "browser logs in by itself. The browser may keep that address in its history.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         OutlinedSecureTextField(ap, Modifier.fillMaxWidth(), label = { Text("Device access point password") })
         Text(
             "The `wifi: ap: password:` of your devices. When a device is offline and its own access point (named " +
@@ -84,6 +96,7 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
                     onSave(
                         initial.copy(
                             ssid = ssid, password = password.text.toString(), otaPassword = ota.text.toString(), apPassword = ap.text.toString(),
+                            webUser = webUser, webPassword = webPassword.text.toString(),
                             apiKey = key.text.toString(), keepHotspot = keep, manualAddress = address,
                         ),
                     )

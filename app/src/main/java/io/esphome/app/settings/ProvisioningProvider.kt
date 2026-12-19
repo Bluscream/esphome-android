@@ -57,7 +57,7 @@ class ProvisioningProvider : ContentProvider() {
         require(method == "set") { "unknown method '$method'" }
         val ctx = checkedContext()
         val e = extras ?: Bundle()
-        if (e.containsKey("password") || e.containsKey("api_key") || e.containsKey("ota_password") || e.containsKey("ap_password")) {
+        if (e.containsKey("password") || e.containsKey("api_key") || e.containsKey("ota_password") || e.containsKey("ap_password") || e.containsKey("web_password")) {
             return Bundle().apply { putString("result", "refused: send secrets with `content write` (adbd logs call extras)") }
         }
         // Bundle.get is the only accessor that returns any type (`:i:30` is an Int, `:s:30` a String).
@@ -113,6 +113,8 @@ class ProvisioningProvider : ContentProvider() {
                 logsTab = bool("logs_tab", c.logsTab),
                 otaPassword = str("ota_password", c.otaPassword),
                 apPassword = str("ap_password", c.apPassword),
+                webUser = str("web_user", c.webUser),
+                webPassword = str("web_password", c.webPassword),
                 // Minutes from now, for unattended tests on devices that lose ADB while the hotspot runs.
                 hotspotUntil = (v["hotspot_minutes"] as? Number)?.let { System.currentTimeMillis() + it.toLong() * MINUTE_MS }
                     ?: (v["hotspot_minutes"] as? String)?.toLongOrNull()?.let { System.currentTimeMillis() + it * MINUTE_MS }

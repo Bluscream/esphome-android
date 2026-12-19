@@ -34,6 +34,9 @@ data class Config(
     val otaPassword: String = "",
     /** Password of the devices' own fallback access points (`wifi: ap: password:`); blank = do not join them. */
     val apPassword: String = "",
+    /** Default `web_server: auth:` login, put into the web interface links as `user:password@host`. */
+    val webUser: String = "",
+    val webPassword: String = "",
 ) {
     /** The default API key is all the service needs; devices that refuse it get their own key. */
     val complete: Boolean get() = apiKey.isNotBlank()
@@ -62,6 +65,8 @@ class AppSettings internal constructor(private val store: DataStore<Preferences>
             hotspotUntil = p[HOTSPOT_UNTIL] ?: 0L,
             otaPassword = p[OTA_PASSWORD] ?: "",
             apPassword = p[AP_PASSWORD] ?: "",
+            webUser = p[WEB_USER] ?: "",
+            webPassword = p[WEB_PASSWORD] ?: "",
         )
     }
 
@@ -79,6 +84,8 @@ class AppSettings internal constructor(private val store: DataStore<Preferences>
             p[HOTSPOT_UNTIL] = c.hotspotUntil
             p[OTA_PASSWORD] = c.otaPassword
             p[AP_PASSWORD] = c.apPassword
+            p[WEB_USER] = c.webUser.trim()
+            p[WEB_PASSWORD] = c.webPassword
         }
     }
 
@@ -109,5 +116,7 @@ class AppSettings internal constructor(private val store: DataStore<Preferences>
         val HOTSPOT_UNTIL = longPreferencesKey("hotspot_until")
         val OTA_PASSWORD = stringPreferencesKey("ota_password")
         val AP_PASSWORD = stringPreferencesKey("ap_password")
+        val WEB_USER = stringPreferencesKey("web_user")
+        val WEB_PASSWORD = stringPreferencesKey("web_password")
     }
 }
