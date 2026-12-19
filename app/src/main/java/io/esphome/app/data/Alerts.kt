@@ -49,7 +49,10 @@ data class AlertEvent(val rule: AlertRule, val entityName: String, val text: Str
 object DefaultAlerts {
     /** The suitcase's former built-in behaviour, applied once to a device that has these entities and no rules yet. */
     fun forDevice(device: String, entities: Collection<EntityInfo>): List<AlertRule> {
-        val armed = entities.firstOrNull { it.objectId.contains("alarm_armed") }?.objectId ?: return emptyList()
+        // A switch, as the engine only takes a switch's state for a condition; firmware may also have e.g. a
+        // binary sensor with a matching id, and it is listed first.
+        val armed = entities.firstOrNull { it.kind == EntityKind.SWITCH && it.objectId.contains("alarm_armed") }?.objectId
+            ?: return emptyList()
         return listOfNotNull(
             entities.firstOrNull { it.objectId.contains("shock") }?.let {
                 AlertRule(device, it.objectId, AlertTrigger.TURNS_ON, onlyWhile = armed, alarm = true)
@@ -89,8 +92,9 @@ class AlertEngine {
         for (rule in rules) {
             val entity = byObject[rule.objectId] ?: continue
             val state = states[entity.key] ?: continue
-            // A condition switch the firmware no longer has is ignored (fail open): a silent alarm is worse.
-            val conditionEntity = rule.onlyWhile?.let { byObject[it] }
+            // A condition switch the firmware no longer has, or no longer has as a switch, is ignored (fail open):
+            // a silent alarm is worse. Waiting for a switch state from something else would hold the rule forever.
+            val conditionEntity = rule.onlyWhile?.let { byObject[it] }?.takeIf { it.kind == EntityKind.SWITCH }
             val condition = conditionEntity?.let { states[it.key] as? EntityState.Switch }
             if (conditionEntity != null && condition == null) {
                 held += rule.objectId

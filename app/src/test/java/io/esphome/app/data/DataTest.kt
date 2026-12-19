@@ -127,6 +127,22 @@ class DataTest {
         assertTrue(Repository.alerts.value.none { it.device == "gone" })
     }
 
+    /**
+     * Regression: a threshold typed as "NaN" or "1e40" made org.json throw while saving the rules, on the main
+     * thread, and again on every later save.
+     */
+    @Test
+    fun nonFiniteThresholdSurvivesJson() {
+        val rules = listOf(
+            AlertRule(dev, "temperature", AlertTrigger.ABOVE, threshold = Float.NaN),
+            AlertRule(dev, "humidity", AlertTrigger.BELOW, threshold = Float.POSITIVE_INFINITY),
+            AlertRule(dev, "pressure", AlertTrigger.ABOVE, threshold = 30.5f),
+        )
+        val (back, _) = JsonCodec.alerts(JsonCodec.alerts(rules, emptySet()))
+        assertEquals(listOf(0f, 0f, 30.5f), back.map { it.threshold })
+        assertEquals(rules.map { it.objectId }, back.map { it.objectId })
+    }
+
     @Test
     fun brokenJsonIsSkippedNotFatal() {
         assertEquals(emptyList<PendingCommand>(), JsonCodec.queue("not json"))

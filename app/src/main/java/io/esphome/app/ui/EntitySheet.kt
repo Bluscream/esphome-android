@@ -186,7 +186,8 @@ private fun AlertEditor(device: KnownDevice, e: EntityInfo) {
             Repository.setAlert(
                 device.name,
                 e.objectId,
-                AlertRule(device.name, e.objectId, trigger, threshold.toFloatOrNull() ?: 0f, onlyWhile, alarm),
+                // "NaN" and "1e40" parse too, but a threshold that is not a number can never be crossed.
+                AlertRule(device.name, e.objectId, trigger, threshold.toFloatOrNull()?.takeIf { it.isFinite() } ?: 0f, onlyWhile, alarm),
             )
         }) { Text("Save alert") }
         if (existing != null) {

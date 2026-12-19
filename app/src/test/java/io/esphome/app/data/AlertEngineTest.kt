@@ -120,4 +120,27 @@ class AlertEngineTest {
         e.update(rules, withoutArm, mapOf(2 to EntityState.Switch(2, false), 3 to EntityState.Binary(3, false, false)))
         assertEquals(1, e.update(rules, withoutArm, mapOf(2 to EntityState.Switch(2, false), 3 to EntityState.Binary(3, true, false))).size)
     }
+
+    /**
+     * Regression: a condition that exists but is not a switch never reports a switch state, so the rule was held
+     * back for good and the alarm stayed silent.
+     */
+    @Test
+    fun conditionThatIsNotASwitchIsIgnored() {
+        val asSensor = entities + (1 to EntityInfo(1, EntityKind.BINARY_SENSOR, "theft_alarm_armed", "Theft Alarm Armed", false))
+        fun states(shock: Boolean) = mapOf(1 to EntityState.Binary(1, false, false), 3 to EntityState.Binary(3, shock, false))
+        val e = AlertEngine()
+        e.update(rules, asSensor, states(shock = false))
+        assertEquals(listOf("Shock Sensor turned on"), e.update(rules, asSensor, states(shock = true)).map { it.text })
+    }
+
+    /** Regression: the default rules took the first entity with a matching id as their condition, whatever its kind. */
+    @Test
+    fun defaultsTakeTheArmedSwitchNotALookalike() {
+        val lookalike = mapOf(9 to EntityInfo(9, EntityKind.BINARY_SENSOR, "alarm_armed_status", "Alarm Armed Status", false))
+        val found = DefaultAlerts.forDevice(dev, (lookalike + entities).values)
+        assertEquals(2, found.size)
+        assertTrue(found.all { it.onlyWhile == "theft_alarm_armed" })
+        assertTrue(DefaultAlerts.forDevice(dev, lookalike.values).isEmpty())
+    }
 }

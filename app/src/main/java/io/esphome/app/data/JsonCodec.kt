@@ -37,7 +37,7 @@ object JsonCodec {
 
     private fun rule(r: AlertRule) = JSONObject()
         .put("device", r.device).put("objectId", r.objectId).put("trigger", r.trigger.name)
-        .put("threshold", r.threshold.toDouble()).put("alarm", r.alarm)
+        .put("threshold", number(r.threshold)).put("alarm", r.alarm)
         .apply { r.onlyWhile?.let { put("onlyWhile", it) } }
 
     private fun rule(o: JSONObject) = AlertRule(
