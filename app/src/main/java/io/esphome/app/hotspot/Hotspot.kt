@@ -159,6 +159,8 @@ internal object WifiTracker {
 
     fun removeRequested(network: Network) {
         links.remove(network)
+        // Whatever refused binding to it is gone with it; the next refused bind raises the warning again.
+        SocketRouting.blockedByVpn.value = false
     }
 
     /** The Wi-Fi network whose subnet holds [host] (an IPv4 literal), if any. */
@@ -186,7 +188,8 @@ internal object WifiTracker {
             "$iface (network $network)"
         } catch (e: java.io.IOException) {
             // EPERM: this app is inside a VPN that is not bypassable, which forbids picking another network.
-            if (e.cause is android.system.ErrnoException || "EPERM" in e.message.orEmpty()) SocketRouting.blockedByVpn.value = true
+            // bindSocket wraps every errno in an ErrnoException, so its presence alone says nothing.
+            if (SocketRouting.vpnRefusal((e.cause as? android.system.ErrnoException)?.errno, e.message)) SocketRouting.blockedByVpn.value = true
             // The network went away in between; the unbound socket still gets its chance.
             AppLog.d("ESPHomeHotspot", "cannot bind to the Wi-Fi network: ${e.message}")
             "default route (binding to $iface refused: ${e.message})"
@@ -222,6 +225,7 @@ internal object WifiTracker {
                 ifaces.remove(network)
                 links.remove(network)
                 localOnly.remove(network)
+                SocketRouting.blockedByVpn.value = false
             }
         })
         SocketRouting.binder = ::bind

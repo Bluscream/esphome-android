@@ -22,6 +22,16 @@ object SocketRouting {
      */
     val blockedByVpn = MutableStateFlow(false)
 
+    /**
+     * Whether a refused bind means "a VPN forbids it" (EPERM). Every other errno, such as ENONET for a network
+     * that just went away, is an ordinary failure and must not raise the VPN warning. [errno] is null when the
+     * platform gave none; only then is the [message] searched.
+     */
+    fun vpnRefusal(errno: Int?, message: String?): Boolean = if (errno != null) errno == EPERM else "EPERM" in message.orEmpty()
+
+    /** Linux `EPERM`; android.system.OsConstants is not usable in the JVM unit tests. */
+    private const val EPERM = 1
+
     /** Call before `connect`; [host] is the address about to be connected to. */
     fun prepare(socket: Socket, host: String): String = binder(socket, host)
 }
