@@ -19,8 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
+import io.esphome.app.data.KnownDevice
 import io.esphome.app.data.PendingCommand
 import io.esphome.app.data.Repository
+import io.esphome.app.esphome.EntityInfo
 import io.esphome.app.hotspot.BatteryExemptions
 import io.esphome.app.settings.AppSettings
 import io.esphome.app.settings.Config
@@ -30,10 +32,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsTab(config: Config, settings: AppSettings, queue: List<PendingCommand>) {
+fun SettingsTab(config: Config, settings: AppSettings, queue: List<PendingCommand>, devices: Map<String, KnownDevice>) {
     val scope = rememberCoroutineScope()
     ConnectionSettings(config) { updated -> scope.launch { settings.save(updated) } }
-    QueueSection(queue)
+    QueueSection(queue, devices)
     Section("App") {
         LabeledSwitch("Show Logs tab", config.logsTab) { on -> scope.launch { settings.save(config.copy(logsTab = on)) } }
         BatteryButton()
@@ -85,13 +87,13 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
 }
 
 @Composable
-private fun QueueSection(queue: List<PendingCommand>) {
+private fun QueueSection(queue: List<PendingCommand>, devices: Map<String, KnownDevice>) {
     Section("Queued changes (${queue.size})") {
         if (queue.isEmpty()) {
             Text("Nothing queued. Changes made while a device is offline wait here until it is back.", style = MaterialTheme.typography.bodySmall)
             return@Section
         }
-        queue.forEach { cmd -> InfoRow("${cmd.device} · ${cmd.objectId}", describe(cmd)) }
+        queue.forEach { cmd -> InfoRow("${cmd.device} · ${cmd.objectId}", describe(cmd, devices[cmd.device]?.entity(cmd.objectId))) }
         OutlinedButton(onClick = { Repository.clearQueue() }) { Text("Clear queue") }
     }
 }
@@ -110,10 +112,17 @@ private fun BatteryButton() {
     result?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
-private fun describe(cmd: PendingCommand): String = when (cmd) {
+/**
+ * One queued change in words. [entity] is its target when still known. A lock code and the new content of a
+ * password-mode text entity were typed into masked fields; they are named here, never shown.
+ */
+internal fun describe(cmd: PendingCommand, entity: EntityInfo?): String = when (cmd) {
     is PendingCommand.SetSwitch -> if (cmd.on) "turn on" else "turn off"
     is PendingCommand.Press -> "press"
-    is PendingCommand.Generic -> (listOf(cmd.action.replace('_', ' ')) + cmd.args.map { "${it.key} ${it.value}" }).joinToString(" ")
+    is PendingCommand.Generic -> {
+        val password = entity != null && "password" in entity.features
+        (listOf(cmd.action.replace('_', ' ')) + cmd.args.map { (k, v) -> "$k ${if (k == "code" || password) HIDDEN else v}" }).joinToString(" ")
+    }
     is PendingCommand.SetLight -> listOfNotNull(
         cmd.on?.let { if (it) "on" else "off" },
         cmd.brightness?.let { "${(it * PERCENT).toInt()}%" },
@@ -123,3 +132,4 @@ private fun describe(cmd: PendingCommand): String = when (cmd) {
 }
 
 private const val PERCENT = 100
+private const val HIDDEN = "••••••"

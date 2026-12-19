@@ -121,7 +121,7 @@ fun AppRoot(settings: AppSettings, onGuardChange: (Boolean) -> Unit) {
                                 val d = devices[screen.removePrefix(DEVICE)]
                                 if (d == null) screen = OVERVIEW else DeviceScreen(status, d, queue, c.otaPassword)
                             }
-                            screen == SETTINGS -> SettingsTab(c, settings, queue)
+                            screen == SETTINGS -> SettingsTab(c, settings, queue, devices)
                             screen == LOGS -> LogsTab()
                             else -> OverviewScreen(status, c, devices, queue, onGuardChange) { select(DEVICE + it) }
                         }
