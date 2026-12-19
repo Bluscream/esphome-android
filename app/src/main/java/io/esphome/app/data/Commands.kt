@@ -17,7 +17,10 @@ import java.io.IOException
  */
 object Commands {
     private const val TAG = "ESPHomeCmd"
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // One at a time, in the order given: on the shared pool two quick changes to one entity (on, then off; the
+    // steps of a dragged slider) could reach the device the other way round and leave it in the earlier state.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     fun setSwitch(device: String, objectId: String, on: Boolean) =
         submit(PendingCommand.SetSwitch(device, objectId, on, System.currentTimeMillis()))
