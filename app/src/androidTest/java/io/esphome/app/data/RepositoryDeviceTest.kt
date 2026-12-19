@@ -146,6 +146,6 @@ class RepositoryDeviceTest {
     fun secretBoxRejectsForeignText() {
         assertNull(SecretBox.open("not:sealed"))
         assertNull(SecretBox.open("garbage"))
-        assertEquals("hello", SecretBox.open(SecretBox.seal("hello")))
+        assertEquals("hello", SecretBox.seal("hello")?.let { SecretBox.open(it) })
     }
 }

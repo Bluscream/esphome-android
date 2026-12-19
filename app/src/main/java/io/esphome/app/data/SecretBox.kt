@@ -5,6 +5,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -21,9 +22,17 @@ object SecretBox {
     private const val KEY_BITS = 256
     private const val TAG_BITS = 128
 
-    fun seal(plain: String): String {
+    /**
+     * Null when the Keystore cannot be used. It fails in ways no caller can do anything about (a key lost in an OS
+     * update, a busy or broken keymaster), and none of them may take the app down.
+     */
+    fun seal(plain: String): String? = try {
         val c = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key()) }
-        return b64(c.iv) + ":" + b64(c.doFinal(plain.encodeToByteArray()))
+        b64(c.iv) + ":" + b64(c.doFinal(plain.encodeToByteArray()))
+    } catch (_: GeneralSecurityException) {
+        null
+    } catch (_: ProviderException) {
+        null
     }
 
     /** Null when the text is not ours or the Keystore key is gone (e.g. after a restore onto another phone). */
@@ -35,6 +44,9 @@ object SecretBox {
             c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, Base64.decode(parts[0], Base64.NO_WRAP)))
             c.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)).decodeToString()
         } catch (_: GeneralSecurityException) {
+            null
+        } catch (_: ProviderException) {
+            // How the Android Keystore reports most of its own failures.
             null
         } catch (_: IllegalArgumentException) {
             null

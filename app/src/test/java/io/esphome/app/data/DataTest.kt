@@ -143,6 +143,16 @@ class DataTest {
         assertEquals(rules.map { it.objectId }, back.map { it.objectId })
     }
 
+    /**
+     * Regression: a Keystore failure escaped from sealing and from opening the device keys, which crashed the app
+     * at start, in the settings UI or in the guard. A plain JVM has no AndroidKeyStore at all, the same failure.
+     */
+    @Test
+    fun anUnusableKeystoreIsReportedNotThrown() {
+        assertEquals(null, SecretBox.seal("secret"))
+        assertEquals(null, SecretBox.open("aXY=:ZGF0YQ=="))
+    }
+
     @Test
     fun brokenJsonIsSkippedNotFatal() {
         assertEquals(emptyList<PendingCommand>(), JsonCodec.queue("not json"))

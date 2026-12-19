@@ -189,8 +189,14 @@ object Repository {
     }
 
     private fun saveKeys() = write(KEYS) {
+        val sealed = SecretBox.seal(org.json.JSONObject(_keys.value).toString())
+        if (sealed == null) {
+            // The keys stay in memory and the file as it was: never written in plain text instead.
+            Log.w(TAG, "the Keystore is unavailable, device keys not saved")
+            return@write null
+        }
         org.json.JSONObject()
-            .put("sealed", SecretBox.seal(org.json.JSONObject(_keys.value).toString()))
+            .put("sealed", sealed)
             .put("needsKey", org.json.JSONArray(_needsKey.value.sorted()))
             .put("defaultKeyTag", defaultKeyTag)
             .toString()
@@ -219,14 +225,16 @@ object Repository {
 
     /**
      * [json] is evaluated under the lock: two concurrent saves then always leave the newer snapshot on disk, so a
-     * command that was already sent cannot reappear in the queue file and be sent again after a restart.
+     * command that was already sent cannot reappear in the queue file and be sent again after a restart. Null
+     * leaves the file as it is.
      */
     @Synchronized
-    private fun write(name: String, json: () -> String) {
+    private fun write(name: String, json: () -> String?) {
         val d = dir ?: return
         try {
+            val text = json() ?: return
             val tmp = File(d, "$name.tmp")
-            tmp.writeText(json())
+            tmp.writeText(text)
             if (!tmp.renameTo(File(d, name))) Log.w(TAG, "cannot replace $name")
         } catch (e: IOException) {
             Log.w(TAG, "cannot write $name", e)
