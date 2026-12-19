@@ -14,7 +14,7 @@ fi
 cd "$root"
 export JAVA_HOME="$jdk"
 # ~/.gradle/gradle.properties may pin a host JDK; the box's JDK wins for this project.
-./gradlew -Dorg.gradle.java.home="$jdk" --console=plain testDebugUnitTest lintDebug assembleDebug assembleRelease "$@"
+./gradlew -Dorg.gradle.java.home="$jdk" --console=plain testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease "$@"
 
 limit=1000
 over=$(find app/src -name '*.kt' -exec wc -l {} + | awk -v l="$limit" '$2 != "total" && $1 > l')

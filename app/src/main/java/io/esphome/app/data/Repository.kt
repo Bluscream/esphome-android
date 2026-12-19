@@ -38,6 +38,14 @@ object Repository {
     @Volatile private var dir: File? = null
     @Volatile private var lastStateSave = 0L
 
+    /** Drops what is in memory and reads the files again, as a fresh process would (on-device tests). */
+    @androidx.annotation.VisibleForTesting
+    @Synchronized
+    fun reload(context: Context) {
+        dir = null
+        init(context)
+    }
+
     @Synchronized
     fun init(context: Context) {
         if (dir != null) return
