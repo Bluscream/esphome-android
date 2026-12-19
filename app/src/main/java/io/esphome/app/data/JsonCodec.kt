@@ -9,16 +9,24 @@ import org.json.JSONObject
 
 /** JSON (de)serialisation of the registry and queue; unknown or broken entries are skipped, never fatal. */
 object JsonCodec {
-    fun devices(list: Collection<KnownDevice>): String = JSONArray(list.map { device(it) }).toString()
+    /** Password-mode text values are left out: the app never shows them, so they need not sit in a file either. */
+    fun devices(list: Collection<KnownDevice>): String =
+        JSONArray(list.map { d -> device(d.copy(states = d.states.filterKeys { k -> d.entities[k]?.let(::isSecret) != true })) }).toString()
+
+    /** An entity whose value is a secret (a password-mode text). */
+    fun isSecret(e: EntityInfo): Boolean = e.kind == EntityKind.TEXT && "password" in e.features
 
     fun devices(json: String): List<KnownDevice> = array(json).mapNotNull { runCatchingJson { device(it) } }
 
     /**
-     * Commands carrying a lock code are left out: the code stays in memory only, so a queued unlock is lost on a
-     * restart instead of its code sitting in a file.
+     * Commands carrying a lock code, and changes to a password-mode text of a device in [devices], are left out:
+     * they stay in memory only, so they are lost on a restart instead of the secret sitting in a file.
      */
-    fun queue(list: List<PendingCommand>): String =
-        JSONArray(list.filterNot { it is PendingCommand.Generic && "code" in it.args }.map { command(it) }).toString()
+    fun queue(list: List<PendingCommand>, devices: Map<String, KnownDevice> = emptyMap()): String =
+        JSONArray(list.filterNot { it is PendingCommand.Generic && ("code" in it.args || secretTarget(it, devices)) }.map { command(it) }).toString()
+
+    private fun secretTarget(c: PendingCommand, devices: Map<String, KnownDevice>): Boolean =
+        devices[c.device]?.entity(c.objectId)?.let(::isSecret) == true
 
     fun queue(json: String): List<PendingCommand> = array(json).mapNotNull { runCatchingJson { command(it) } }
 
@@ -52,7 +60,7 @@ object JsonCodec {
     private fun device(d: KnownDevice) = JSONObject()
         .put("name", d.name).put("friendlyName", d.friendlyName).put("mac", d.mac).put("model", d.model)
         .put("version", d.version).put("lastIp", d.lastIp).put("lastSeen", d.lastSeen).put("webPort", d.webPort)
-        .put("foundVia", d.foundVia)
+        .put("foundVia", d.foundVia).put("port", d.port)
         .put("entities", JSONArray(d.entities.values.map { entity(it) }))
         .put("states", JSONArray(d.states.values.map { state(it) }))
 
@@ -69,6 +77,7 @@ object JsonCodec {
             lastSeen = o.optLong("lastSeen"),
             webPort = o.optInt("webPort"),
             foundVia = o.optString("foundVia"),
+            port = o.optInt("port", io.esphome.app.esphome.EspHomeClient.DEFAULT_PORT),
             entities = entities.associateBy { it.key },
             states = states.associateBy { it.key },
         )

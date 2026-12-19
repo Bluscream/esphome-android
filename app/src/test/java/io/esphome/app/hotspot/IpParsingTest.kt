@@ -40,4 +40,14 @@ class IpParsingTest {
         val clients = IpParsing.neighbours("10.42.93.9 dev wlan2 lladdr b0:cb:d8:c1:4d:7c DELAY")
         assertEquals(HotspotClient("10.42.93.9", "B0:CB:D8:C1:4D:7C", "DELAY"), clients.single())
     }
+
+    @Test
+    fun subnetMatchingForSocketRouting() {
+        val ap = IpParsing.ipv4("192.168.4.2")!!
+        assertTrue(IpParsing.sameSubnet(ap, IpParsing.ipv4("192.168.4.1")!!, 24))
+        assertTrue(!IpParsing.sameSubnet(ap, IpParsing.ipv4("192.168.5.1")!!, 24))
+        assertTrue(IpParsing.sameSubnet(ap, IpParsing.ipv4("10.0.0.1")!!, 0))
+        assertEquals(null, IpParsing.ipv4("esphome.local"))
+        assertEquals(null, IpParsing.ipv4("1.2.3.256"))
+    }
 }

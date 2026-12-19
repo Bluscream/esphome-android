@@ -5,6 +5,7 @@ import android.util.Log
 import io.esphome.app.esphome.DeviceInfo
 import io.esphome.app.esphome.EntityInfo
 import io.esphome.app.esphome.EntityState
+import io.esphome.app.esphome.EspHomeClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,7 @@ import java.io.IOException
  */
 object Repository {
     private const val TAG = "ESPHomeRepo"
+    private const val MAX_UNREADABLE = 3
     private const val STATE_SAVE_MS = 5_000L
     private const val SEEN_SAVE_MS = 60_000L
 
@@ -32,8 +34,13 @@ object Repository {
     /** Device-specific API keys (secrets; never logged) for devices that refused the default key. */
     private val _keys = MutableStateFlow<Map<String, String>>(emptyMap())
     private val _needsKey = MutableStateFlow<Set<String>>(emptySet())
+    private val _forgotten = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Devices the user forgot: discovery and sessions leave them alone until [unforget]. */
+    val forgotten: StateFlow<Set<String>> = _forgotten.asStateFlow()
     val needsKey: StateFlow<Set<String>> = _needsKey.asStateFlow()
     @Volatile private var defaultKeyTag = ""
+    @Volatile private var unreadableKeys: List<String> = emptyList()
 
     @Volatile private var dir: File? = null
     @Volatile private var lastStateSave = 0L
@@ -53,6 +60,8 @@ object Repository {
         dir = d
         _devices.value = JsonCodec.devices(read(File(d, DEVICES))).associateBy { it.name }
         _queue.value = JsonCodec.queue(read(File(d, QUEUE)))
+        _forgotten.value = runCatching { org.json.JSONArray(read(File(d, FORGOTTEN)).ifBlank { "[]" }) }.getOrNull()
+            ?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
         val (rules, init) = JsonCodec.alerts(read(File(d, ALERTS)).ifBlank { "{}" })
         _alerts.value = rules
         alertsInitialized = init
@@ -60,28 +69,47 @@ object Repository {
         // Keys are sealed with a Keystore key; a file from before that still has them in plain text ("keys").
         val sealed = keys?.optString("sealed").orEmpty()
         val plain = keys?.optJSONObject("keys")
-        val keyJson = if (sealed.isNotEmpty()) SecretBox.open(sealed)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } else plain
-        _keys.value = keyJson?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
+        // Blobs the Keystore could not open (a transient failure) are kept and tried again on every start, instead
+        // of being overwritten by the next save; keys from them never replace ones set since.
+        val blobs = listOf(sealed).filter { it.isNotEmpty() } +
+            (keys?.optJSONArray("unreadable")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList())
+        val loaded = HashMap<String, String>()
+        val failed = mutableListOf<String>()
+        for (blob in blobs) {
+            val o = SecretBox.open(blob)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+            if (o == null) failed += blob else o.keys().forEach { k -> loaded.putIfAbsent(k, o.getString(k)) }
+        }
+        plain?.keys()?.forEach { k -> loaded.putIfAbsent(k, plain.getString(k)) }
+        _keys.value = loaded
+        unreadableKeys = failed.take(MAX_UNREADABLE)
+        if (failed.isNotEmpty()) Log.w(TAG, "${failed.size} sealed key set(s) could not be opened; kept for a later start")
         _needsKey.value = keys?.optJSONArray("needsKey")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
         defaultKeyTag = keys?.optString("defaultKeyTag").orEmpty()
-        if (plain != null && sealed.isEmpty()) saveKeys()
+        // Rewrite after migrating plain keys, or once a kept blob opened again (it is merged and dropped).
+        val keptBlobs = blobs.size - (if (sealed.isNotEmpty()) 1 else 0)
+        if (plain != null && sealed.isEmpty() || keptBlobs > 0 && failed.size < blobs.size) saveKeys()
         Log.i(TAG, "loaded ${_devices.value.size} devices, ${_queue.value.size} queued commands")
     }
 
     /** A live session told us who the device is. */
-    fun sessionDevice(info: DeviceInfo, host: String, foundVia: String) = edit(info.name) {
-        it.copy(
-            friendlyName = info.friendlyName, mac = info.mac, model = info.model, version = info.version,
-            lastIp = host, lastSeen = now(), webPort = info.webPort, foundVia = foundVia,
-        )
+    fun sessionDevice(info: DeviceInfo, host: String, foundVia: String, port: Int = EspHomeClient.DEFAULT_PORT) {
+        if (info.name in _forgotten.value) return
+        edit(info.name) {
+            it.copy(
+                friendlyName = info.friendlyName, mac = info.mac, model = info.model, version = info.version,
+                lastIp = host, lastSeen = now(), webPort = info.webPort, foundVia = foundVia, port = port,
+            )
+        }
     }
 
     /** The firmware's current entity list; states of entities it no longer has are dropped with it. */
-    fun sessionEntities(name: String, entities: Map<Int, EntityInfo>) = edit(name) {
-        it.copy(entities = entities, states = it.states.filterKeys { k -> k in entities }, lastSeen = now())
+    fun sessionEntities(name: String, entities: Map<Int, EntityInfo>) {
+        if (name in _forgotten.value) return
+        edit(name) { it.copy(entities = entities, states = it.states.filterKeys { k -> k in entities }, lastSeen = now()) }
     }
 
     fun sessionStates(name: String, states: Map<Int, EntityState>) {
+        if (name in _forgotten.value) return
         _devices.update { all ->
             val d = all[name] ?: KnownDevice(name)
             all + (name to d.copy(states = d.states + states, lastSeen = now()))
@@ -90,11 +118,12 @@ object Repository {
     }
 
     /** A hotspot probe found an ESPHome device. */
-    fun seen(name: String, ip: String, mac: String, via: String) {
+    fun seen(name: String, ip: String, mac: String, via: String, port: Int = EspHomeClient.DEFAULT_PORT) {
+        if (name in _forgotten.value) return
         var changed = false
         _devices.update { all ->
             val old = all[name] ?: KnownDevice(name)
-            val new = old.copy(lastIp = ip, mac = mac.ifBlank { old.mac }, lastSeen = now(), foundVia = old.foundVia.ifBlank { via })
+            val new = old.copy(lastIp = ip, mac = mac.ifBlank { old.mac }, lastSeen = now(), foundVia = old.foundVia.ifBlank { via }, port = port)
             changed = new != old.copy(lastSeen = new.lastSeen)
             all + (name to new)
         }
@@ -104,6 +133,9 @@ object Repository {
 
     /** Drops everything stored about a device: registry entry, its API key, alert rules and queued changes. */
     fun forget(name: String) {
+        // Remembered as forgotten, or discovery would add it straight back while it is still in reach.
+        _forgotten.update { it + name }
+        saveForgotten()
         _devices.update { it - name }
         saveDevices()
         _keys.update { it - name }
@@ -115,6 +147,14 @@ object Repository {
         _queue.update { q -> q.filterNot { it.device == name } }
         saveQueue()
     }
+
+    /** Lets discovery find a forgotten device again (Settings → Forgotten devices). */
+    fun unforget(name: String) {
+        _forgotten.update { it - name }
+        saveForgotten()
+    }
+
+    private fun saveForgotten() = write(FORGOTTEN) { org.json.JSONArray(_forgotten.value.sorted()).toString() }
 
     fun enqueue(cmd: PendingCommand) {
         _queue.update { QueueLogic.enqueue(it, cmd) }
@@ -197,6 +237,7 @@ object Repository {
         }
         org.json.JSONObject()
             .put("sealed", sealed)
+            .put("unreadable", org.json.JSONArray(unreadableKeys))
             .put("needsKey", org.json.JSONArray(_needsKey.value.sorted()))
             .put("defaultKeyTag", defaultKeyTag)
             .toString()
@@ -214,7 +255,7 @@ object Repository {
         write(DEVICES) { JsonCodec.devices(_devices.value.values) }
     }
 
-    private fun saveQueue() = write(QUEUE) { JsonCodec.queue(_queue.value) }
+    private fun saveQueue() = write(QUEUE) { JsonCodec.queue(_queue.value, _devices.value) }
 
     private fun read(file: File): String = try {
         if (file.exists()) file.readText() else "[]"
@@ -247,4 +288,5 @@ object Repository {
     private const val QUEUE = "queue.json"
     private const val ALERTS = "alerts.json"
     private const val KEYS = "keys.json"
+    private const val FORGOTTEN = "forgotten.json"
 }

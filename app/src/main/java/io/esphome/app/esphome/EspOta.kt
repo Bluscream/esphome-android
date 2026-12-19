@@ -51,6 +51,7 @@ class EspOta(
             if (attempt > 0) Thread.sleep(RETRY_DELAY_MS)
             val s = Socket()
             try {
+                SocketRouting.prepare(s, host)
                 s.connect(InetSocketAddress(host, port), timeoutMs)
                 return s
             } catch (e: IOException) {

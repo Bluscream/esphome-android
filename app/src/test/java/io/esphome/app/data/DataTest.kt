@@ -169,4 +169,24 @@ class DataTest {
         assertTrue("1234" !in json)
         assertEquals(listOf(q[1]), JsonCodec.queue(json))
     }
+
+    @Test
+    fun passwordTextNeverReachesTheFiles() {
+        val pw = EntityInfo(9, EntityKind.TEXT, "wifi_pw", "Wi-Fi password", false, features = setOf("password"))
+        val plain = EntityInfo(10, EntityKind.TEXT, "label", "Label", false)
+        val d = KnownDevice(
+            dev, entities = mapOf(9 to pw, 10 to plain),
+            states = mapOf(9 to EntityState.Generic(9, false, mapOf("value" to "hunter2")), 10 to EntityState.Generic(10, false, mapOf("value" to "hello"))),
+        )
+        val devicesJson = JsonCodec.devices(listOf(d))
+        assertTrue("hunter2" !in devicesJson)
+        assertTrue("hello" in devicesJson)
+        val q = listOf(
+            PendingCommand.Generic(dev, "wifi_pw", "set", mapOf("value" to "hunter3"), 1),
+            PendingCommand.Generic(dev, "label", "set", mapOf("value" to "hi"), 2),
+        )
+        val queueJson = JsonCodec.queue(q, mapOf(dev to d))
+        assertTrue("hunter3" !in queueJson)
+        assertEquals(listOf(q[1]), JsonCodec.queue(queueJson))
+    }
 }

@@ -133,9 +133,11 @@ class AlertEngine {
         return test(p, v)
     }
 
-    private fun describe(entity: EntityInfo, previous: String, value: String): String = when (value) {
-        ON -> "${entity.name} turned on"
-        OFF -> "${entity.name} turned off"
+    private fun describe(entity: EntityInfo, previous: String, value: String): String = when {
+        // A password-mode text is write-only in the app; its content must not appear in a notification either.
+        entity.kind == EntityKind.TEXT && "password" in entity.features -> "${entity.name} changed"
+        value == ON -> "${entity.name} turned on"
+        value == OFF -> "${entity.name} turned off"
         else -> "${entity.name}: $previous → $value${entity.unit.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""}"
     }
 

@@ -90,6 +90,7 @@ class EspHomeClient(
         }
         try {
             runInterruptible(Dispatchers.IO) {
+                SocketRouting.prepare(s, host)
                 s.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
                 // A device that accepts but never answers must not stall the guard for the full read timeout.
                 s.soTimeout = HANDSHAKE_TIMEOUT_MS

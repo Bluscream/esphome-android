@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.util.Log
+import io.esphome.app.esphome.SocketRouting
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -75,6 +76,12 @@ class Hotspot(private val context: Context) {
 
     private fun stationInterfaces(): Set<String> = WifiTracker.interfaces(context)
 
+    /** Gateways of the Wi-Fi networks the phone is a client of (see [WifiTracker.gateways]). */
+    fun stationGateways(): List<String> {
+        WifiTracker.interfaces(context)
+        return WifiTracker.gateways()
+    }
+
     /** Devices on the hotspot, from the kernel neighbour table. Needs Shizuku; empty without it. */
     fun clients(net: LocalNet): List<HotspotClient> {
         if (ShizukuShell.status() != ShizukuStatus.READY) return emptyList()
@@ -120,6 +127,7 @@ class Hotspot(private val context: Context) {
  */
 private object WifiTracker {
     private val ifaces = java.util.concurrent.ConcurrentHashMap<Network, String>()
+    private val links = java.util.concurrent.ConcurrentHashMap<Network, LinkProperties>()
     private val localOnly: MutableSet<Network> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     @Volatile private var registered = false
     private val primed = java.util.concurrent.CountDownLatch(1)
@@ -138,6 +146,35 @@ private object WifiTracker {
         if (primed.await(PRIME_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
             // A second Wi-Fi network (station plus the device's own hotspot) follows within milliseconds.
             Thread.sleep(SETTLE_MS)
+        }
+    }
+
+    /** The Wi-Fi network whose subnet holds [host] (an IPv4 literal), if any. */
+    fun networkFor(host: String): Network? {
+        val ip = IpParsing.ipv4(host) ?: return null
+        return links.entries.firstOrNull { (_, lp) ->
+            lp.linkAddresses.any { la ->
+                val a = la.address as? Inet4Address ?: return@any false
+                IpParsing.sameSubnet(a.address, ip, la.prefixLength)
+            }
+        }?.key
+    }
+
+    /** IPv4 gateways of the Wi-Fi client networks: on an ESPHome fallback access point that is the device itself. */
+    fun gateways(): List<String> = links.filterKeys { it !in localOnly }.values.flatMap { lp ->
+        lp.routes.filter { it.isDefaultRoute }.mapNotNull { (it.gateway as? Inet4Address)?.hostAddress }
+    }.distinct()
+
+    private fun bind(socket: java.net.Socket, host: String) {
+        val network = networkFor(host) ?: return
+        try {
+            network.bindSocket(socket)
+            SocketRouting.blockedByVpn.value = false
+        } catch (e: java.io.IOException) {
+            // EPERM: this app is inside a VPN that is not bypassable, which forbids picking another network.
+            if (e.cause is android.system.ErrnoException || "EPERM" in e.message.orEmpty()) SocketRouting.blockedByVpn.value = true
+            // The network went away in between; the unbound socket still gets its chance.
+            Log.d("ESPHomeHotspot", "cannot bind to the Wi-Fi network: ${e.message}")
         }
     }
 
@@ -162,14 +199,17 @@ private object WifiTracker {
 
             override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
                 lp.interfaceName?.let { ifaces[network] = it }
+                links[network] = lp
                 primed.countDown()
             }
 
             override fun onLost(network: Network) {
                 ifaces.remove(network)
+                links.remove(network)
                 localOnly.remove(network)
             }
         })
+        SocketRouting.binder = ::bind
         awaitFirstReport()
         registered = true
     }

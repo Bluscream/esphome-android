@@ -143,4 +143,14 @@ class AlertEngineTest {
         assertTrue(found.all { it.onlyWhile == "theft_alarm_armed" })
         assertTrue(DefaultAlerts.forDevice(dev, lookalike.values).isEmpty())
     }
+
+    @Test
+    fun passwordTextChangeDoesNotShowTheValue() {
+        val secret = mapOf(7 to EntityInfo(7, EntityKind.TEXT, "wifi_pw", "Wi-Fi password", false, features = setOf("password")))
+        val rule = AlertRule(dev, "wifi_pw", AlertTrigger.ANY_CHANGE)
+        val e = AlertEngine()
+        e.update(listOf(rule), secret, mapOf(7 to EntityState.Text(7, "old-secret", false)))
+        val text = e.update(listOf(rule), secret, mapOf(7 to EntityState.Text(7, "new-secret", false))).single().text
+        assertEquals("Wi-Fi password changed", text)
+    }
 }

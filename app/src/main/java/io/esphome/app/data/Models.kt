@@ -18,6 +18,8 @@ data class KnownDevice(
     val webPort: Int = 0,
     /** How it was last found: "mDNS", "hotspot client", "manual address", … */
     val foundVia: String = "",
+    /** Native API port it was last reached on (`api: port:`). */
+    val port: Int = io.esphome.app.esphome.EspHomeClient.DEFAULT_PORT,
     val entities: Map<Int, EntityInfo> = emptyMap(),
     val states: Map<Int, EntityState> = emptyMap(),
 ) {

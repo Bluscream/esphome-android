@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -50,6 +51,17 @@ fun OverviewScreen(
     onOpenDevice: (String) -> Unit,
 ) {
     GuardCard(status, config, onGuardChange)
+    val vpnBlocks by io.esphome.app.esphome.SocketRouting.blockedByVpn.collectAsState()
+    if (vpnBlocks) {
+        Section("A VPN blocks this Wi-Fi") {
+            Text(
+                "This Wi-Fi has no internet, so Android sends traffic over mobile data, and your VPN (e.g. Tailscale) " +
+                    "does not let the app use the Wi-Fi instead. Exclude ESPHome in the VPN app's split tunneling " +
+                    "(\"Excluded apps\") or turn the VPN off while connected to a device's own access point.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
     DevicesCard(status, devices, onOpenDevice)
     HotspotCard(status, config)
     if (status.hotspot != null) ClientsCard(status, config)

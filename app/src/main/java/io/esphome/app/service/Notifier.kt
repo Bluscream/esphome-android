@@ -45,7 +45,7 @@ class Notifier(private val context: Context) {
         if (event.rule.alarm) {
             alarm(event.text)
         } else {
-            post(ALERT_ID + (event.rule.device + event.rule.objectId).hashCode().and(ALERT_ID_MASK), builder(ALERT, event.rule.device, event.text).build())
+            post(ALERT_ID, builder(ALERT, event.rule.device, event.text).build(), tag = "alert:${event.rule.device}/${event.rule.objectId}")
         }
     }
 
@@ -70,10 +70,10 @@ class Notifier(private val context: Context) {
     }
 
     fun connectionLost(device: String, detail: String) =
-        post(LINK_ID + device.hashCode().and(ALERT_ID_MASK), builder(LINK, "$device disconnected", detail).build())
+        post(LINK_ID, builder(LINK, "$device disconnected", detail).build(), tag = "link:$device")
 
     fun needsKey(device: String) =
-        post(KEY_ID + device.hashCode().and(ALERT_ID_MASK), builder(LINK, "$device needs its API key", "It refused the default key. Open it in the app to enter its own.").build())
+        post(KEY_ID, builder(LINK, "$device needs its API key", "It refused the default key. Open it in the app to enter its own.").build(), tag = "key:$device")
 
 
     fun hotspotDown(detail: String) = post(HOTSPOT_ID, builder(LINK, "Hotspot is off", detail).build())
@@ -97,21 +97,21 @@ class Notifier(private val context: Context) {
     )
 
     @Synchronized
-    private fun post(id: Int, notification: Notification) {
+    /** Per-device and per-entity notifications are told apart by [tag] (exact), not by hashing names into ids. */
+    private fun post(id: Int, notification: Notification, tag: String? = null) {
         // Below Android 13 notifications need no runtime permission.
         val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         if (allowed && !(stopped && id == STATUS_ID)) {
-            manager.notify(id, notification)
+            manager.notify(tag, id, notification)
         }
     }
 
     companion object {
         const val STATUS_ID = 1
         private const val ALARM_ID = 2
-        private const val ALERT_ID = 1_000
-        private const val KEY_ID = 200_000
-        private const val ALERT_ID_MASK = 0xFFFF
+        private const val ALERT_ID = 5
+        private const val KEY_ID = 6
         private const val ALERT = "alert"
         private const val LINK_ID = 3
         private const val HOTSPOT_ID = 4

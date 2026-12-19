@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import io.esphome.app.esphome.EspHomeClient
 import io.esphome.app.esphome.NoiseTransport
+import io.esphome.app.esphome.SocketRouting
 import io.esphome.app.hotspot.LocalNet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -215,6 +216,7 @@ class DeviceFinder(private val context: Context) {
 internal suspend fun probeName(ip: String, port: Int, timeoutMs: Int, quiet: Boolean = false): String? = withContext(Dispatchers.IO) {
     runCatching {
         Socket().use { s ->
+            SocketRouting.prepare(s, ip)
             s.connect(InetSocketAddress(ip, port), timeoutMs)
             s.soTimeout = timeoutMs * 2
             s.getOutputStream().apply {

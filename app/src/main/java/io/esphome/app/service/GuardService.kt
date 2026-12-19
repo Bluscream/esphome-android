@@ -47,9 +47,16 @@ import java.io.IOException
  * Addresses worth probing directly: hotspot clients (Espressif MACs first), last known addresses and the fixed
  * address from the settings, which is the only one that can carry a port of its own.
  */
-internal fun searchCandidates(clients: List<ClientInfo>, known: Collection<KnownDevice>, manual: Found?): List<Found> =
+internal fun searchCandidates(
+    clients: List<ClientInfo>,
+    known: Collection<KnownDevice>,
+    manual: Found?,
+    gateways: List<String> = emptyList(),
+): List<Found> =
+    // A Wi-Fi gateway first: on an ESPHome fallback access point (192.168.4.1) it is the device itself.
+    gateways.map { Found(it, "Wi-Fi gateway") } +
     clients.sortedBy { !it.client.looksLikeEsp }.map { Found(it.client.ip, "hotspot client") } +
-        known.filter { it.lastIp.isNotBlank() }.map { Found(it.lastIp, it.foundVia.ifBlank { "last address" }) } +
+        known.filter { it.lastIp.isNotBlank() }.map { Found(it.lastIp, it.foundVia.ifBlank { "last address" }, it.port) } +
         listOfNotNull(manual)
 
 /** Keeps the hotspot up, finds every ESPHome device in reach, stays connected to all of them, raises notifications. */
@@ -201,7 +208,9 @@ class GuardService : Service() {
         val sessions = HashMap<String, Job>()
         // One session per device; called from discovery's I/O threads and from this loop.
         val connect: (String, Found) -> Unit = { name, where ->
-            if (name in Repository.needsKey.value) {
+            if (name in Repository.forgotten.value) {
+                // Forgotten by the user: left alone until restored in Settings.
+            } else if (name in Repository.needsKey.value) {
                 GuardState.setDevice(DeviceLink(name, Link.NEEDS_KEY, where.host, where.via, "Needs its API key"))
             } else {
                 synchronized(sessions) {
@@ -211,7 +220,7 @@ class GuardService : Service() {
         }
         // A device that discovery just heard from.
         val start: (String, Found) -> Unit = { name, where ->
-            Repository.seen(name, where.host, "", where.via)
+            Repository.seen(name, where.host, "", where.via, where.port)
             connect(name, where)
         }
         // Known devices first, straight at their last address: the session's own handshake checks the name, so a
@@ -219,20 +228,23 @@ class GuardService : Service() {
         // Only an attempt, not a sighting: "last seen" must not jump to now for a device that is away.
         val manual = Found.manual(config.manualAddress)
         for (d in Repository.devices.value.values) {
-            // The registry keeps no port; a device at the fixed address is reached on that address's port.
-            if (d.lastIp.isNotBlank()) connect(d.name, manual?.takeIf { it.host == d.lastIp } ?: Found(d.lastIp, d.foundVia.ifBlank { "last address" }))
+            if (d.lastIp.isNotBlank()) connect(d.name, Found(d.lastIp, d.foundVia.ifBlank { "last address" }, d.port))
         }
         var rounds = 0
         while (true) {
             try {
                 val nets = listOfNotNull(hotspot.current(), hotspot.station())
-                val candidates = searchCandidates(GuardState.status.value.clients, Repository.devices.value.values, manual)
+                val candidates = searchCandidates(GuardState.status.value.clients, Repository.devices.value.values, manual, hotspot.stationGateways())
                 // Devices with a live session are not probed again: the probe's dummy handshake makes the
                 // firmware log a HANDSHAKESTATE_READ_FAILED warning every round.
+                // By address and port: two devices behind one host on different ports must not hide each other.
                 val busy = synchronized(sessions) {
-                    GuardState.status.value.devices.values.filter { sessions[it.name]?.isActive == true }.mapTo(HashSet()) { it.host }
+                    GuardState.status.value.devices.values.filter { sessions[it.name]?.isActive == true }
+                        .mapTo(HashSet()) { it.host to (Repository.devices.value[it.name]?.port ?: EspHomeClient.DEFAULT_PORT) }
                 }
-                finder.discover(nets, candidates.filter { it.host !in busy }, sweep = SearchPolicy.sweep(rounds++), skip = busy, onFound = start)
+                // The sweep only probes the default port, so only sessions there make a host not worth sweeping.
+                val busyHosts = busy.filter { it.second == EspHomeClient.DEFAULT_PORT }.mapTo(HashSet()) { it.first }
+                finder.discover(nets, candidates.filter { (it.host to it.port) !in busy }, sweep = SearchPolicy.sweep(rounds++), skip = busyHosts, onFound = start)
                 setLink(Link.SEARCHING, summary())
             } catch (e: CancellationException) {
                 throw e
@@ -348,7 +360,7 @@ class GuardService : Service() {
                             if (!recorded) {
                                 // Remember the device, then apply whatever was changed while it was away.
                                 recorded = true
-                                Repository.sessionDevice(device, host, found.via)
+                                Repository.sessionDevice(device, host, found.via, found.port)
                                 Repository.sessionEntities(device.name, entities)
                                 Repository.initAlerts(device.name, entities.values)
                                 Commands.flush(device.name, client)
