@@ -35,14 +35,32 @@ object LogBook {
     fun init(filesDir: File) {
         if (dir != null) return
         val d = File(filesDir, "logs").apply { mkdirs() }
-        dir = d
-        val loaded = d.listFiles { f -> f.name.endsWith(".log") }.orEmpty().associate { f ->
-            val channel = f.name.removeSuffix(".log")
-            channel to readLines(f).takeLast(limit(channel))
-        }
+        val loaded = load(d)
         _lines.update { live -> loaded + live.mapValues { (k, v) -> (loaded[k].orEmpty() + v).takeLast(limit(k)) } }
+        dir = d
     }
 
+    /**
+     * Reads every channel file and cuts one that outgrew its cap back to it. [persist] only compacts after a full
+     * cap of appends within one process, so without this a process that keeps being restarted before that (the
+     * usual case) would let the files grow without bound.
+     */
+    internal fun load(d: File): Map<String, List<String>> = d.listFiles { f -> f.name.endsWith(".log") }.orEmpty().associate { f ->
+        val channel = f.name.removeSuffix(".log")
+        val all = readLines(f)
+        val kept = all.takeLast(limit(channel))
+        if (kept.size < all.size) {
+            try {
+                f.writeText(kept.joinToString("\n", postfix = "\n"))
+            } catch (_: IOException) {
+                // Stays long until the next start; the lines in memory are capped either way.
+            }
+        }
+        channel to kept
+    }
+
+    /** Under the lock as a whole: memory and file get the lines in the same order, and a compaction sees them all. */
+    @Synchronized
     fun add(channel: String, text: String) {
         val line = "${synchronized(clock) { clock.format(Date()) }} $text"
         _lines.update { all -> all + (channel to ((all[channel] ?: emptyList()) + line).takeLast(limit(channel))) }
@@ -53,6 +71,7 @@ object LogBook {
     @Synchronized
     fun clear(channel: String) {
         _lines.update { it - channel }
+        sinceCompact.remove(channel)
         dir?.let { File(it, fileName(channel)).delete() }
     }
 
