@@ -110,10 +110,7 @@ object Repository {
 
     fun sessionStates(name: String, states: Map<Int, EntityState>) {
         if (name in _forgotten.value) return
-        _devices.update { all ->
-            val d = all[name] ?: KnownDevice(name)
-            all + (name to d.copy(states = d.states + states, lastSeen = now()))
-        }
+        upsert(name) { it.copy(states = it.states + states, lastSeen = now()) }
         if (now() - lastStateSave >= STATE_SAVE_MS) saveDevices()
     }
 
@@ -121,11 +118,10 @@ object Repository {
     fun seen(name: String, ip: String, mac: String, via: String, port: Int = EspHomeClient.DEFAULT_PORT) {
         if (name in _forgotten.value) return
         var changed = false
-        _devices.update { all ->
-            val old = all[name] ?: KnownDevice(name)
+        upsert(name) { old ->
             val new = old.copy(lastIp = ip, mac = mac.ifBlank { old.mac }, lastSeen = now(), foundVia = old.foundVia.ifBlank { via }, port = port)
             changed = new != old.copy(lastSeen = new.lastSeen)
-            all + (name to new)
+            new
         }
         // Called on every hotspot check; a bare "still there" is not worth a flash write each time.
         if (changed || now() - lastStateSave >= SEEN_SAVE_MS) saveDevices()
@@ -246,9 +242,17 @@ object Repository {
     private fun saveAlerts() = write(ALERTS) { JsonCodec.alerts(_alerts.value, alertsInitialized) }
 
     private fun edit(name: String, change: (KnownDevice) -> KnownDevice) {
-        _devices.update { all -> all + (name to change(all[name] ?: KnownDevice(name))) }
+        upsert(name, change)
         saveDevices()
     }
+
+    /**
+     * Adds or changes a device unless it is forgotten. The check sits inside the update: [forget] marks the name
+     * before it removes the entry, so a session still reporting while the user forgets its device either sees the
+     * mark or has its write redone after the removal, and can never put the device back.
+     */
+    private fun upsert(name: String, change: (KnownDevice) -> KnownDevice) =
+        _devices.update { all -> if (name in _forgotten.value) all else all + (name to change(all[name] ?: KnownDevice(name))) }
 
     private fun saveDevices() {
         lastStateSave = now()
