@@ -188,9 +188,8 @@ class GuardService : Service() {
     private suspend fun manageDevices(config: Config) = coroutineScope {
         Repository.defaultKeyInUse(config.apiKey)
         val sessions = HashMap<String, Job>()
-        // Called from discovery's I/O threads as devices turn up, and from this loop; one session per device.
-        val start: (String, Found) -> Unit = { name, where ->
-            Repository.seen(name, where.host, "", where.via)
+        // One session per device; called from discovery's I/O threads and from this loop.
+        val connect: (String, Found) -> Unit = { name, where ->
             if (name in Repository.needsKey.value) {
                 GuardState.setDevice(DeviceLink(name, Link.NEEDS_KEY, where.host, where.via, "Needs its API key"))
             } else {
@@ -199,10 +198,16 @@ class GuardService : Service() {
                 }
             }
         }
+        // A device that discovery just heard from.
+        val start: (String, Found) -> Unit = { name, where ->
+            Repository.seen(name, where.host, "", where.via)
+            connect(name, where)
+        }
         // Known devices first, straight at their last address: the session's own handshake checks the name, so a
         // reused address just fails and discovery takes over. Reconnects in about a second instead of a full round.
+        // Only an attempt, not a sighting: "last seen" must not jump to now for a device that is away.
         for (d in Repository.devices.value.values) {
-            if (d.lastIp.isNotBlank()) start(d.name, Found(d.lastIp, d.foundVia.ifBlank { "last address" }))
+            if (d.lastIp.isNotBlank()) connect(d.name, Found(d.lastIp, d.foundVia.ifBlank { "last address" }))
         }
         var rounds = 0
         while (true) {
