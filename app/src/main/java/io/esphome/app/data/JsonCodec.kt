@@ -13,7 +13,12 @@ object JsonCodec {
 
     fun devices(json: String): List<KnownDevice> = array(json).mapNotNull { runCatchingJson { device(it) } }
 
-    fun queue(list: List<PendingCommand>): String = JSONArray(list.map { command(it) }).toString()
+    /**
+     * Commands carrying a lock code are left out: the code stays in memory only, so a queued unlock is lost on a
+     * restart instead of its code sitting in a file.
+     */
+    fun queue(list: List<PendingCommand>): String =
+        JSONArray(list.filterNot { it is PendingCommand.Generic && "code" in it.args }.map { command(it) }).toString()
 
     fun queue(json: String): List<PendingCommand> = array(json).mapNotNull { runCatchingJson { command(it) } }
 

@@ -148,4 +148,11 @@ class EspOtaTest {
             assertTrue("expected OtaException, got $e", e is OtaException && e.message!!.contains("wrong OTA password"))
         }
     }
+
+    @Test
+    fun connectIsRetriedThenReported() {
+        val port = ServerSocket(0).use { it.localPort }
+        val e = runCatching { EspOta("127.0.0.1", null, port, timeoutMs = 500).upload(byteArrayOf(1)) }.exceptionOrNull()
+        assertTrue("got $e", e is OtaLinkException && "3 attempts" in e.message.orEmpty())
+    }
 }

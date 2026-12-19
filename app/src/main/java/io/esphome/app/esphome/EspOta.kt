@@ -35,15 +35,34 @@ class EspOta(
         if (firmware.isEmpty()) throw OtaException("the firmware file is empty")
         val watchdog = Executors.newSingleThreadScheduledExecutor()
         try {
-            Socket().use { s -> transfer(s, firmware, progress, WriteWatchdog(s, watchdog)) }
+            connect().use { s -> transfer(s, firmware, progress, WriteWatchdog(s, watchdog)) }
         } finally {
             watchdog.shutdownNow()
         }
     }
 
+    /**
+     * Connects, retrying a few times: a device that just rebooted or roamed often refuses the first attempts. Only
+     * the connect is retried; once bytes were sent, a failure ends the upload (the device may be mid-update).
+     */
+    private fun connect(): Socket {
+        var last: IOException? = null
+        repeat(CONNECT_ATTEMPTS) { attempt ->
+            if (attempt > 0) Thread.sleep(RETRY_DELAY_MS)
+            val s = Socket()
+            try {
+                s.connect(InetSocketAddress(host, port), timeoutMs)
+                return s
+            } catch (e: IOException) {
+                s.close()
+                last = e
+            }
+        }
+        throw OtaLinkException("could not connect to $host:$port after $CONNECT_ATTEMPTS attempts (${last?.message})")
+    }
+
     private fun transfer(s: Socket, firmware: ByteArray, progress: (Float) -> Unit, output: WriteWatchdog) {
         run {
-            s.connect(InetSocketAddress(host, port), timeoutMs)
             // espota2 waits up to 60 s for setup answers; slow devices erase flash during "prepare".
             s.soTimeout = SETUP_TIMEOUT_MS
             s.tcpNoDelay = true
@@ -163,6 +182,8 @@ class EspOta(
         const val DEFAULT_PORT = DEFAULT_PORT_ESP8266
         private const val TIMEOUT_MS = 20_000
         private const val SETUP_TIMEOUT_MS = 60_000
+        private const val CONNECT_ATTEMPTS = 3
+        private const val RETRY_DELAY_MS = 2_000L
         private const val DATA_TIMEOUT_MS = 160_000
         private const val BLOCK = 8192
         private const val SHA256_HEX = 64

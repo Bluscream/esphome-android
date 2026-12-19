@@ -132,4 +132,15 @@ class DataTest {
         assertEquals(emptyList<PendingCommand>(), JsonCodec.queue("not json"))
         assertEquals(1, JsonCodec.queue("""[{"t":"press","device":"d","objectId":"b"},{"t":"nope","device":"d","objectId":"x"}]""").size)
     }
+
+    @Test
+    fun lockCodesNeverReachTheQueueFile() {
+        val q = listOf(
+            PendingCommand.Generic(dev, "door", "unlock", mapOf("code" to "1234"), 1),
+            PendingCommand.Generic(dev, "door", "lock", emptyMap(), 2),
+        )
+        val json = JsonCodec.queue(q)
+        assertTrue("1234" !in json)
+        assertEquals(listOf(q[1]), JsonCodec.queue(json))
+    }
 }

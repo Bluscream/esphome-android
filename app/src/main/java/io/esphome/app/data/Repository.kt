@@ -49,9 +49,14 @@ object Repository {
         _alerts.value = rules
         alertsInitialized = init
         val keys = runCatching { org.json.JSONObject(read(File(d, KEYS)).let { if (it.startsWith("{")) it else "{}" }) }.getOrNull()
-        _keys.value = keys?.optJSONObject("keys")?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
+        // Keys are sealed with a Keystore key; a file from before that still has them in plain text ("keys").
+        val sealed = keys?.optString("sealed").orEmpty()
+        val plain = keys?.optJSONObject("keys")
+        val keyJson = if (sealed.isNotEmpty()) SecretBox.open(sealed)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() } else plain
+        _keys.value = keyJson?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
         _needsKey.value = keys?.optJSONArray("needsKey")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
         defaultKeyTag = keys?.optString("defaultKeyTag").orEmpty()
+        if (plain != null && sealed.isEmpty()) saveKeys()
         Log.i(TAG, "loaded ${_devices.value.size} devices, ${_queue.value.size} queued commands")
     }
 
@@ -177,7 +182,7 @@ object Repository {
 
     private fun saveKeys() = write(KEYS) {
         org.json.JSONObject()
-            .put("keys", org.json.JSONObject(_keys.value))
+            .put("sealed", SecretBox.seal(org.json.JSONObject(_keys.value).toString()))
             .put("needsKey", org.json.JSONArray(_needsKey.value.sorted()))
             .put("defaultKeyTag", defaultKeyTag)
             .toString()
