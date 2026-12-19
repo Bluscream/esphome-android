@@ -1,5 +1,6 @@
 package io.esphome.app.discovery
 
+import io.esphome.app.data.AppLog
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -231,6 +232,6 @@ internal suspend fun probeName(ip: String, port: Int, timeoutMs: Int, quiet: Boo
         }
     }.onFailure { e ->
         // A sweep hits mostly empty addresses; only failures of real candidates are worth a log line.
-        if (!quiet) android.util.Log.d("ESPHomeFinder", "probe $ip:$port: ${e.javaClass.simpleName}: ${e.message}")
+        if (!quiet) io.esphome.app.data.AppLog.d("ESPHomeFinder", "probe $ip:$port: ${e.javaClass.simpleName}: ${e.message}")
     }.getOrNull()
 }

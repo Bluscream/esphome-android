@@ -1,5 +1,6 @@
 package io.esphome.app.service
 
+import io.esphome.app.data.AppLog
 import android.app.PendingIntent
 import android.content.Intent
 import android.service.controls.Control
@@ -15,7 +16,6 @@ import android.service.controls.templates.RangeTemplate
 import android.service.controls.templates.StatelessTemplate
 import android.service.controls.templates.ToggleRangeTemplate
 import android.service.controls.templates.ToggleTemplate
-import android.util.Log
 import io.esphome.app.data.Commands
 import io.esphome.app.data.KnownDevice
 import io.esphome.app.data.Repository
@@ -139,7 +139,7 @@ class EspControlsService : ControlsProviderService() {
                 return
             }
         }
-        Log.d(TAG, "control action on $controlId")
+        AppLog.d(TAG, "control action on $controlId")
         consumer.accept(ControlAction.RESPONSE_OK)
     }
 

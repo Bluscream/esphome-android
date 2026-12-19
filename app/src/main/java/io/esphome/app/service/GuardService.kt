@@ -8,12 +8,13 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import io.esphome.app.data.AppLog
 import io.esphome.app.data.AlertEngine
 import io.esphome.app.data.Commands
 import io.esphome.app.data.KnownDevice
 import io.esphome.app.data.Repository
 import io.esphome.app.discovery.DeviceFinder
-import io.esphome.app.logs.DeviceLogs
+import io.esphome.app.logs.LogBook
 import io.esphome.app.discovery.Found
 import io.esphome.app.discovery.SearchPolicy
 import io.esphome.app.esphome.EspHomeClient
@@ -99,7 +100,7 @@ class GuardService : Service() {
         } catch (e: IllegalStateException) {
             // ForegroundServiceStartNotAllowedException (API 31+): a sticky restart while the app is in the
             // background and not battery-exempt. Guarding without the foreground status beats crashing.
-            Log.w(TAG, "cannot enter the foreground", e)
+            AppLog.w(TAG, "cannot enter the foreground", e)
         }
         // A dropped socket must be noticed and an alarm delivered with the screen off.
         wakeLock = wakeLock ?: getSystemService(PowerManager::class.java)
@@ -154,8 +155,8 @@ class GuardService : Service() {
             try {
                 if (config.hotspotUntil > 0 && System.currentTimeMillis() >= config.hotspotUntil) {
                     // Timed hotspot over: stop it and keep-alive. The settings change restarts this loop.
-                    Log.i(TAG, "hotspot time is up, stopping it")
-                    Log.i(TAG, "hotspot stop: ${hotspot.stop().message}")
+                    AppLog.i(TAG, "hotspot time is up, stopping it")
+                    AppLog.i(TAG, "hotspot stop: ${hotspot.stop().message}")
                     // Not save(config): this is the guard's normalised copy, which would switch the Logs tab off.
                     settings.endTimedHotspot()
                     return
@@ -170,9 +171,9 @@ class GuardService : Service() {
                     // Two misses in a row: right after a (re)start the Wi-Fi tracker is still empty and one
                     // check can misread; restarting tethering then would kick the ESP off a working hotspot.
                     if (config.keepHotspot && downChecks >= 2 && ShizukuShell.status() == ShizukuStatus.READY) {
-                        Log.i(TAG, "hotspot down, starting it")
+                        AppLog.i(TAG, "hotspot down, starting it")
                         val r = hotspot.start(config.ssid, config.password)
-                        Log.i(TAG, "hotspot start: ${r.message}")
+                        AppLog.i(TAG, "hotspot start: ${r.message}")
                         if (!r.ok) GuardState.update { s -> s.copy(message = "Hotspot: ${r.message}") }
                         // Give this attempt two checks to show up before trying again.
                         downChecks = 0
@@ -183,7 +184,7 @@ class GuardService : Service() {
                 throw e
             } catch (e: RuntimeException) {
                 // One bad round (a Shizuku hiccup, a system API change) must not take the guard down.
-                Log.w(TAG, "hotspot check failed", e)
+                AppLog.w(TAG, "hotspot check failed", e)
             }
             delay(HOTSPOT_CHECK_MS)
         }
@@ -252,7 +253,7 @@ class GuardService : Service() {
                 throw e
             } catch (e: RuntimeException) {
                 // Discovery leans on NSD and Shizuku, which fail in undocumented ways; the service must outlive them.
-                Log.w(TAG, "discovery round failed", e)
+                AppLog.w(TAG, "discovery round failed", e)
             }
             delay(DISCOVERY_MS)
         }
@@ -308,7 +309,7 @@ class GuardService : Service() {
             markDisconnected(name, found)
             throw e
         } catch (e: RuntimeException) {
-            Log.w(TAG, "handling $name failed", e)
+            AppLog.w(TAG, "handling $name failed", e, device = name)
             markDisconnected(name, found)
         }
     }
@@ -335,17 +336,17 @@ class GuardService : Service() {
         }
         GuardState.setDevice(DeviceLink(name, Link.CONNECTING, found.host, found.via, "Connecting"))
         val started = System.currentTimeMillis()
-        Log.i(TAG, "$name: connecting to ${found.host} (${found.via})")
+        AppLog.i(TAG, "connecting to ${found.host}:${found.port} (${found.via})", device = name)
         var connected = false
         val failure = session(name, psk, found) {
             if (!connected) {
                 GuardState.setDevice(DeviceLink(name, Link.CONNECTED, found.host, found.via, "Connected"))
-                Log.i(TAG, "$name: connected in ${System.currentTimeMillis() - started} ms")
+                AppLog.i(TAG, "connected in ${System.currentTimeMillis() - started} ms", device = name)
             }
             connected = true
             setLink(Link.SEARCHING, summary())
         }
-        if (failure != null) Log.i(TAG, "$name: session ended: ${failure.javaClass.simpleName}: ${failure.message}")
+        if (failure != null) AppLog.i(TAG, "session ended: ${failure.javaClass.simpleName}: ${failure.message}", device = name)
         if (GuardState.endedOnPurpose(name)) return true
         when {
             failure is InvalidKeyException -> {
@@ -373,7 +374,7 @@ class GuardService : Service() {
             log = { msg -> if (!msg.startsWith("state ")) Log.d("ESPHomeApi", "$name: $msg") },
             deviceLog = { level, text ->
                 Log.println(logPriority(level), deviceTag, text)
-                DeviceLogs.add(name, text)
+                LogBook.add(name, "esp $text")
             },
             // Straight from the reader, not through the conflated flows below: a pulse shorter than one pass of the
             // mirror would otherwise never reach the alert engine.
@@ -412,7 +413,7 @@ class GuardService : Service() {
             e
         } catch (e: RuntimeException) {
             // Returned like a link failure so the loss is still reported and the device is retried.
-            Log.w(TAG, "session with $name failed", e)
+            AppLog.w(TAG, "session failed", e, device = name)
             e
         } finally {
             client.close()

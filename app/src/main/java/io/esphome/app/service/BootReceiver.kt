@@ -1,9 +1,9 @@
 package io.esphome.app.service
 
+import io.esphome.app.data.AppLog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 import io.esphome.app.settings.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,10 +19,10 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 if (AppSettings(context).current().serviceEnabled) GuardService.start(context)
             } catch (e: IOException) {
-                Log.w(TAG, "cannot read settings", e)
+                AppLog.w(TAG, "cannot read settings", e)
             } catch (e: IllegalStateException) {
                 // Background start refused by the OS; the guard starts when the app is next opened.
-                Log.w(TAG, "cannot start the guard", e)
+                AppLog.w(TAG, "cannot start the guard", e)
             } finally {
                 pending.finish()
             }

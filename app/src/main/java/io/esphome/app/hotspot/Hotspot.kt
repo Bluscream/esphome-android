@@ -1,5 +1,6 @@
 package io.esphome.app.hotspot
 
+import io.esphome.app.data.AppLog
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -7,7 +8,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
-import android.util.Log
 import io.esphome.app.esphome.SocketRouting
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -23,7 +23,7 @@ class Hotspot(private val context: Context) {
         val stationIfaces = stationInterfaces()
         val all = ipv4Interfaces()
         val found = all.firstOrNull { net -> net.iface !in stationIfaces && HOTSPOT_IFACE.matches(net.iface) }
-        Log.d(TAG, "interfaces=${all.map { it.iface }} wifiClient=$stationIfaces hotspot=${found?.iface}")
+        AppLog.d(TAG, "interfaces=${all.map { it.iface }} wifiClient=$stationIfaces hotspot=${found?.iface}")
         return found
     }
 
@@ -65,12 +65,12 @@ class Hotspot(private val context: Context) {
     private inline fun tethering(block: () -> String?): String? = try {
         block()
     } catch (e: ReflectiveOperationException) {
-        Log.w(TAG, "tethering call failed", e)
+        AppLog.w(TAG, "tethering call failed", e)
         (e.cause ?: e).message ?: e.javaClass.simpleName
     } catch (e: RuntimeException) {
         // Hidden APIs called by reflection through a remote binder: a missing service, a refused call, a changed
         // signature or a dead Shizuku all end up here, and each just means "tethering did not work".
-        Log.w(TAG, "tethering unavailable", e)
+        AppLog.w(TAG, "tethering unavailable", e)
         e.message ?: e.javaClass.simpleName
     }
 
@@ -109,7 +109,7 @@ class Hotspot(private val context: Context) {
             }
         }
     } catch (e: java.net.SocketException) {
-        Log.w(TAG, "cannot list network interfaces", e)
+        AppLog.w(TAG, "cannot list network interfaces", e)
         emptyList()
     }
 
@@ -186,7 +186,7 @@ internal object WifiTracker {
             // EPERM: this app is inside a VPN that is not bypassable, which forbids picking another network.
             if (e.cause is android.system.ErrnoException || "EPERM" in e.message.orEmpty()) SocketRouting.blockedByVpn.value = true
             // The network went away in between; the unbound socket still gets its chance.
-            Log.d("ESPHomeHotspot", "cannot bind to the Wi-Fi network: ${e.message}")
+            AppLog.d("ESPHomeHotspot", "cannot bind to the Wi-Fi network: ${e.message}")
         }
     }
 

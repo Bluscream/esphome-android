@@ -7,7 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiNetworkSpecifier
-import android.util.Log
+import io.esphome.app.data.AppLog
 import io.esphome.app.hotspot.WifiTracker
 import java.net.Inet4Address
 
@@ -57,14 +57,14 @@ class ApWatcher(context: Context) {
                 WifiTracker.addRequested(network, lp)
                 gateway = lp.routes.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
                     ?: lp.linkAddresses.firstNotNullOfOrNull { la -> (la.address as? Inet4Address)?.let { gatewayGuess(it) } }
-                Log.i(TAG, "joined $ssid, device at $gateway")
+                AppLog.i(TAG, "joined $ssid, device at $gateway")
             }
 
             override fun onLost(network: Network) {
                 WifiTracker.removeRequested(network)
                 gateway = null
                 failed = true
-                Log.i(TAG, "lost $ssid")
+                AppLog.i(TAG, "lost $ssid")
             }
 
             override fun onUnavailable() {
@@ -75,14 +75,14 @@ class ApWatcher(context: Context) {
         failed = false
         since = System.currentTimeMillis()
         callback = cb
-        Log.i(TAG, "requesting $ssid")
+        AppLog.i(TAG, "requesting $ssid")
         try {
             cm.requestNetwork(request, cb, REQUEST_TIMEOUT_MS)
         } catch (e: SecurityException) {
-            Log.w(TAG, "cannot request $ssid: ${e.message}")
+            AppLog.w(TAG, "cannot request $ssid: ${e.message}")
             failed = true
         } catch (e: IllegalArgumentException) {
-            Log.w(TAG, "cannot request $ssid: ${e.message}")
+            AppLog.w(TAG, "cannot request $ssid: ${e.message}")
             failed = true
         }
     }

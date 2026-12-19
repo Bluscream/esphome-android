@@ -29,7 +29,7 @@ class CommandsTest {
 
     @Before
     fun setUp() {
-        AppLog.sink = AppLog.Sink { _, tag, message, _ -> logged += "$tag: $message" }
+        AppLog.sink = AppLog.Sink { _, tag, message, _, _ -> logged += "$tag: $message" }
         Repository.clearQueue()
     }
 

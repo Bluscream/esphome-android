@@ -1,5 +1,6 @@
 package io.esphome.app.service
 
+import io.esphome.app.data.AppLog
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -16,7 +17,6 @@ import android.service.controls.templates.RangeTemplate
 import android.service.controls.templates.StatelessTemplate
 import android.service.controls.templates.ToggleRangeTemplate
 import android.service.controls.templates.ToggleTemplate
-import android.util.Log
 import io.esphome.app.data.KnownDevice
 import io.esphome.app.esphome.EntityInfo
 import io.esphome.app.esphome.EntityKind
@@ -57,7 +57,7 @@ class ControlFactory(private val context: Context) {
         } catch (invalid: IllegalArgumentException) {
             // The templates validate their numbers; this runs in a coroutine, where an escaping exception would
             // take the whole app down over one odd entity.
-            Log.w(TAG, "cannot build the control for ${d.name}", invalid)
+            AppLog.w(TAG, "cannot build the control for ${d.name}", invalid)
             builder.setStatus(Control.STATUS_ERROR).build()
         }
     }

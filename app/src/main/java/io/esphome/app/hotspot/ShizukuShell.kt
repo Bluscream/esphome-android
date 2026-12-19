@@ -1,7 +1,7 @@
 package io.esphome.app.hotspot
 
+import io.esphome.app.data.AppLog
 import android.content.pm.PackageManager
-import android.util.Log
 import rikka.shizuku.Shizuku
 import java.util.concurrent.TimeUnit
 
@@ -24,7 +24,7 @@ object ShizukuShell {
         }
     } catch (e: RuntimeException) {
         // Shizuku dying between the ping and the next call surfaces as a bare RuntimeException / IllegalStateException.
-        Log.w(TAG, "Shizuku went away", e)
+        AppLog.w(TAG, "Shizuku went away", e)
         ShizukuStatus.NOT_RUNNING
     }
 
@@ -43,7 +43,7 @@ object ShizukuShell {
         }
     } catch (e: RuntimeException) {
         // Same as in status(): the binder can die between two calls.
-        Log.w(TAG, "Shizuku went away", e)
+        AppLog.w(TAG, "Shizuku went away", e)
         "not running"
     }
 
@@ -63,13 +63,13 @@ object ShizukuShell {
         return try {
             execute(command, timeoutSeconds)
         } catch (e: ReflectiveOperationException) {
-            Log.w(TAG, "cannot start a Shizuku process", e)
+            AppLog.w(TAG, "cannot start a Shizuku process", e)
             ShellResult(-1, "", (e.cause ?: e).message ?: e.javaClass.simpleName)
         } catch (e: java.io.IOException) {
             ShellResult(-1, "", e.message ?: "I/O error")
         } catch (e: RuntimeException) {
             // ShizukuRemoteProcess wraps a dead binder (Shizuku killed or updated mid-command) in RuntimeException.
-            Log.w(TAG, "Shizuku process failed", e)
+            AppLog.w(TAG, "Shizuku process failed", e)
             ShellResult(-1, "", e.message ?: e.javaClass.simpleName)
         }
     }
@@ -93,7 +93,7 @@ object ShizukuShell {
                 // Finished in time.
             } catch (e: RuntimeException) {
                 // destroy() goes through the same binder; a dead one must not crash the app from this thread.
-                Log.w(TAG, "cannot stop a timed-out Shizuku process", e)
+                AppLog.w(TAG, "cannot stop a timed-out Shizuku process", e)
             }
         }.apply {
             isDaemon = true

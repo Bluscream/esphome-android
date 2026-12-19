@@ -57,6 +57,7 @@ object Repository {
         if (dir != null) return
         val d = context.applicationContext.filesDir
         dir = d
+        io.esphome.app.logs.LogBook.init(d)
         _devices.value = JsonCodec.devices(read(File(d, DEVICES))).associateBy { it.name }
         _queue.value = JsonCodec.queue(read(File(d, QUEUE)))
         _forgotten.value = runCatching { org.json.JSONArray(read(File(d, FORGOTTEN)).ifBlank { "[]" }) }.getOrNull()

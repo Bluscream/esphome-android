@@ -25,7 +25,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class RepositoryDeviceTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
-    private val files = listOf("devices.json", "queue.json", "alerts.json", "keys.json")
+    private val files = listOf("devices.json", "queue.json", "alerts.json", "keys.json", "forgotten.json")
     private val dev = "test-device"
     private val armed = EntityInfo(1, EntityKind.SWITCH, "alarm_armed", "Alarm Armed", false)
     private val shock = EntityInfo(2, EntityKind.BINARY_SENSOR, "shock_sensor", "Shock", false)
@@ -128,7 +128,15 @@ class RepositoryDeviceTest {
         assertNull(Repository.keyFor(dev))
         assertTrue(Repository.alerts.value.none { it.device == dev })
         assertEquals(listOf("other"), Repository.queue.value.map { it.device })
-        // Forgotten means forgotten: found again later, it gets the default rules again.
+        // Stays forgotten across a restart: a live session or discovery cannot write it back.
+        assertTrue(dev in Repository.forgotten.value)
+        Repository.sessionEntities(dev, mapOf(1 to armed))
+        Repository.seen(dev, "10.0.0.9", "", "mDNS")
+        assertNull(Repository.devices.value[dev])
+        Repository.unforget(dev)
+        Repository.reload(context)
+        assertTrue(dev !in Repository.forgotten.value)
+        // Allowed back and found again, it gets the default rules again.
         Repository.initAlerts(dev, listOf(armed, shock))
         assertEquals(1, Repository.alerts.value.count { it.device == dev })
     }

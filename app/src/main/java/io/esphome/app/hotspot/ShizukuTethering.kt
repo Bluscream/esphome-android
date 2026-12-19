@@ -1,10 +1,10 @@
 package io.esphome.app.hotspot
 
+import io.esphome.app.data.AppLog
 import android.annotation.SuppressLint
 import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
-import android.util.Log
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
@@ -128,7 +128,7 @@ object ShizukuTethering {
         } catch (_: java.util.concurrent.TimeoutException) {
             return "no answer from the tethering service"
         }
-        Log.i(TAG, "tethering result $code")
+        AppLog.i(TAG, "tethering result $code")
         return if (code == TETHER_ERROR_NO_ERROR) null else "tethering error $code"
     }
 

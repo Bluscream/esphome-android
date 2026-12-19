@@ -1,6 +1,6 @@
 package io.esphome.app.hotspot
 
-import android.util.Log
+import io.esphome.app.data.AppLog
 
 /**
  * Exempts the app from Android's background limits through Shizuku, so the guard keeps its socket, hotspot
@@ -26,8 +26,8 @@ object BatteryExemptions {
         if (ShizukuShell.status() != ShizukuStatus.READY) return 0
         return commands(pkg).count { cmd ->
             val r = ShizukuShell.run(cmd)
-            if (!r.ok) Log.w(TAG, "'$cmd' failed: ${r.stderr.ifBlank { r.stdout }}")
+            if (!r.ok) AppLog.w(TAG, "'$cmd' failed: ${r.stderr.ifBlank { r.stdout }}")
             r.ok
-        }.also { Log.i(TAG, "battery exemptions applied: $it/${commands(pkg).size}") }
+        }.also { AppLog.i(TAG, "battery exemptions applied: $it/${commands(pkg).size}") }
     }
 }

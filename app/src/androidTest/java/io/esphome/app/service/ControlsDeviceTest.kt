@@ -50,7 +50,7 @@ class ControlsDeviceTest {
 
     @Before
     fun clean() {
-        listOf("devices.json", "queue.json", "alerts.json", "keys.json").forEach { File(context.filesDir, it).delete() }
+        listOf("devices.json", "queue.json", "alerts.json", "keys.json", "forgotten.json").forEach { File(context.filesDir, it).delete() }
         Repository.reload(context)
     }
 
