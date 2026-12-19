@@ -49,6 +49,7 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
     val password = remember(initial.password) { TextFieldState(initial.password) }
     val key = remember(initial.apiKey) { TextFieldState(initial.apiKey) }
     val ota = remember(initial.otaPassword) { TextFieldState(initial.otaPassword) }
+    val ap = remember(initial.apPassword) { TextFieldState(initial.apPassword) }
     var keep by remember(initial.keepHotspot) { mutableStateOf(initial.keepHotspot) }
     var address by remember(initial.manualAddress) { mutableStateOf(initial.manualAddress) }
     var saved by remember { mutableStateOf(false) }
@@ -67,6 +68,12 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
         )
         LabeledSwitch("Keep hotspot running (Shizuku)", keep) { keep = it; saved = false }
         OutlinedSecureTextField(ota, Modifier.fillMaxWidth(), label = { Text("Default OTA password") })
+        OutlinedSecureTextField(ap, Modifier.fillMaxWidth(), label = { Text("Device access point password") })
+        Text(
+            "The `wifi: ap: password:` of your devices. When a device is offline and its own access point (named " +
+                "like the device) is in range, the app joins it as a private network, without leaving your Wi-Fi.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 problem = SettingsCheck.problem(key.text.toString(), password.text.toString())
@@ -74,7 +81,7 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
                 if (saved) {
                     onSave(
                         initial.copy(
-                            ssid = ssid, password = password.text.toString(), otaPassword = ota.text.toString(),
+                            ssid = ssid, password = password.text.toString(), otaPassword = ota.text.toString(), apPassword = ap.text.toString(),
                             apiKey = key.text.toString(), keepHotspot = keep, manualAddress = address,
                         ),
                     )

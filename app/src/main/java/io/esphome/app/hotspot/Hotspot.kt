@@ -125,7 +125,7 @@ class Hotspot(private val context: Context) {
  * Interfaces of the Wi-Fi networks the device is a client of. The default network is no use here: with a VPN
  * (Tailscale) it is the tunnel, which even reports the Wi-Fi transport of its underlying network.
  */
-private object WifiTracker {
+internal object WifiTracker {
     private val ifaces = java.util.concurrent.ConcurrentHashMap<Network, String>()
     private val links = java.util.concurrent.ConcurrentHashMap<Network, LinkProperties>()
     private val localOnly: MutableSet<Network> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -147,6 +147,18 @@ private object WifiTracker {
             // A second Wi-Fi network (station plus the device's own hotspot) follows within milliseconds.
             Thread.sleep(SETTLE_MS)
         }
+    }
+
+    /**
+     * A device access point the app requested itself ([io.esphome.app.service.ApWatcher]). It carries no INTERNET
+     * capability, so the general callback never reports it; sockets to its subnet must still be bound to it.
+     */
+    fun addRequested(network: Network, lp: LinkProperties) {
+        links[network] = lp
+    }
+
+    fun removeRequested(network: Network) {
+        links.remove(network)
     }
 
     /** The Wi-Fi network whose subnet holds [host] (an IPv4 literal), if any. */

@@ -32,6 +32,8 @@ data class Config(
     val hotspotUntil: Long = 0,
     /** Default OTA password (`ota: password:`), offered when uploading firmware. */
     val otaPassword: String = "",
+    /** Password of the devices' own fallback access points (`wifi: ap: password:`); blank = do not join them. */
+    val apPassword: String = "",
 ) {
     /** The default API key is all the service needs; devices that refuse it get their own key. */
     val complete: Boolean get() = apiKey.isNotBlank()
@@ -59,6 +61,7 @@ class AppSettings internal constructor(private val store: DataStore<Preferences>
             logsTab = p[LOGS_TAB] ?: false,
             hotspotUntil = p[HOTSPOT_UNTIL] ?: 0L,
             otaPassword = p[OTA_PASSWORD] ?: "",
+            apPassword = p[AP_PASSWORD] ?: "",
         )
     }
 
@@ -75,6 +78,7 @@ class AppSettings internal constructor(private val store: DataStore<Preferences>
             p[LOGS_TAB] = c.logsTab
             p[HOTSPOT_UNTIL] = c.hotspotUntil
             p[OTA_PASSWORD] = c.otaPassword
+            p[AP_PASSWORD] = c.apPassword
         }
     }
 
@@ -104,5 +108,6 @@ class AppSettings internal constructor(private val store: DataStore<Preferences>
         val LOGS_TAB = booleanPreferencesKey("logs_tab")
         val HOTSPOT_UNTIL = longPreferencesKey("hotspot_until")
         val OTA_PASSWORD = stringPreferencesKey("ota_password")
+        val AP_PASSWORD = stringPreferencesKey("ap_password")
     }
 }

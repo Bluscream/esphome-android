@@ -67,6 +67,7 @@ class GuardService : Service() {
     private lateinit var hotspot: Hotspot
     private lateinit var finder: DeviceFinder
     private lateinit var settings: AppSettings
+    private val apWatcher by lazy { ApWatcher(this) }
     private var wakeLock: PowerManager.WakeLock? = null
 
     /**
@@ -223,6 +224,7 @@ class GuardService : Service() {
             Repository.seen(name, where.host, "", where.via, where.port)
             connect(name, where)
         }
+        launch { watchDeviceAps(config, connect) }
         // Known devices first, straight at their last address: the session's own handshake checks the name, so a
         // reused address just fails and discovery takes over. Reconnects in about a second instead of a full round.
         // Only an attempt, not a sighting: "last seen" must not jump to now for a device that is away.
@@ -253,6 +255,36 @@ class GuardService : Service() {
                 Log.w(TAG, "discovery round failed", e)
             }
             delay(DISCOVERY_MS)
+        }
+    }
+
+    /**
+     * Joins the fallback access point of an offline device when one is in range (see [ApWatcher]), one device at a
+     * time in turn, and connects to the device on it. Released once every device is online or the guard stops.
+     */
+    private suspend fun watchDeviceAps(config: Config, connect: (String, Found) -> Unit) {
+        if (config.apPassword.isBlank()) return
+        var turn = 0
+        try {
+            while (true) {
+                val status = GuardState.status.value
+                val names = Repository.devices.value.keys - Repository.forgotten.value
+                val held = apWatcher.requested?.let { ssid -> names.firstOrNull { ApWatcher.ssidFor(it) == ssid } }
+                val gateway = apWatcher.gateway
+                when {
+                    // On its access point: (re)connect there whenever the session is down.
+                    held != null && gateway != null -> if (!status.online(held)) connect(held, Found(gateway, "device access point"))
+                    // Still searching for this one.
+                    held != null && !apWatcher.unavailable && !status.online(held) -> Unit
+                    else -> {
+                        val offline = names.filter { !status.online(it) }.sorted()
+                        if (offline.isEmpty()) apWatcher.release() else apWatcher.hold(ApWatcher.ssidFor(offline[turn++ % offline.size]), config.apPassword)
+                    }
+                }
+                delay(AP_CHECK_MS)
+            }
+        } finally {
+            apWatcher.release()
         }
     }
 
@@ -411,6 +443,7 @@ class GuardService : Service() {
         private const val ACTION_STOP = "io.esphome.app.STOP"
         private const val HOTSPOT_CHECK_MS = 10_000L
         private const val DISCOVERY_MS = 15_000L
+        private const val AP_CHECK_MS = 10_000L
 
         fun start(context: Context) = context.startForegroundService(Intent(context, GuardService::class.java))
 
