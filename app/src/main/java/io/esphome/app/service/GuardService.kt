@@ -148,7 +148,8 @@ class GuardService : Service() {
                     // Timed hotspot over: stop it and keep-alive. The settings change restarts this loop.
                     Log.i(TAG, "hotspot time is up, stopping it")
                     Log.i(TAG, "hotspot stop: ${hotspot.stop().message}")
-                    settings.save(config.copy(keepHotspot = false, hotspotUntil = 0))
+                    // Not save(config): this is the guard's normalised copy, which would switch the Logs tab off.
+                    settings.endTimedHotspot()
                     return
                 }
                 val up = checkHotspot(probes)

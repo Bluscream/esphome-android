@@ -45,8 +45,10 @@ data class Config(
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
-class AppSettings(private val context: Context) {
-    val config: Flow<Config> = context.store.data.map { p ->
+class AppSettings internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.store)
+
+    val config: Flow<Config> = store.data.map { p ->
         Config(
             ssid = p[SSID] ?: defaultSsid(),
             password = p[PASSWORD] ?: "",
@@ -63,7 +65,7 @@ class AppSettings(private val context: Context) {
     suspend fun current(): Config = config.first()
 
     suspend fun save(c: Config) {
-        context.store.edit { p ->
+        store.edit { p ->
             p[SSID] = c.ssid.trim()
             p[PASSWORD] = c.password
             p[API_KEY] = c.apiKey.trim()
@@ -77,7 +79,15 @@ class AppSettings(private val context: Context) {
     }
 
     suspend fun setServiceEnabled(enabled: Boolean) {
-        context.store.edit { it[SERVICE_ENABLED] = enabled }
+        store.edit { it[SERVICE_ENABLED] = enabled }
+    }
+
+    /** The timed hotspot ran out: keep-alive off and the timer cleared; every other setting stays as it is. */
+    suspend fun endTimedHotspot() {
+        store.edit {
+            it[KEEP_HOTSPOT] = false
+            it[HOTSPOT_UNTIL] = 0L
+        }
     }
 
     /** A starting hotspot name; devices only join it when their firmware lists it, so provisioning sets the real one. */

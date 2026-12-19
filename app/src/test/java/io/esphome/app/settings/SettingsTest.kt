@@ -1,5 +1,7 @@
 package io.esphome.app.settings
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -20,6 +22,26 @@ class SettingsTest {
         assertEquals(config.forGuard(), config.copy(serviceEnabled = false).forGuard())
         assertNotEquals(config.forGuard(), config.copy(apiKey = "other").forGuard())
         assertNotEquals(config.forGuard(), config.copy(manualAddress = "10.0.0.5").forGuard())
+    }
+
+    /**
+     * Regression: when the timed hotspot ran out the guard saved its own normalised copy of the settings, which
+     * switched the Logs tab off and the service flag on.
+     */
+    @Test
+    fun endingTheTimedHotspotLeavesOtherSettingsAlone() {
+        val dir = java.nio.file.Files.createTempDirectory("settings").toFile()
+        try {
+            val settings = AppSettings(PreferenceDataStoreFactory.create { java.io.File(dir, "test.preferences_pb") })
+            val stored = config.copy(logsTab = true, serviceEnabled = false, hotspotUntil = 1_000, otaPassword = "ota", manualAddress = "10.0.0.5:6054")
+            runBlocking {
+                settings.save(stored)
+                settings.endTimedHotspot()
+                assertEquals(stored.copy(keepHotspot = false, hotspotUntil = 0), settings.current())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test
