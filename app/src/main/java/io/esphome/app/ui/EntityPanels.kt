@@ -240,7 +240,7 @@ internal fun formatGeneric(e: EntityInfo, s: EntityState.Generic): String {
         EntityKind.CLIMATE -> listOfNotNull(s["mode"], s["target"]?.takeIf { it != "nan" }?.let { "$it °" }).joinToString(" · ")
         EntityKind.LOCK -> s["state"].orEmpty()
         EntityKind.UPDATE -> if (!s["latest"].isNullOrBlank() && s["latest"] != s["current"]) "Update available" else "Up to date"
-        EntityKind.TEXT -> if ("password" in e.features) HIDDEN else s["value"].orEmpty()
+        EntityKind.TEXT -> if ("password" in e.features) HIDDEN else shortLabel(s["value"].orEmpty())
         EntityKind.DATETIME -> s["value"]?.toLongOrNull()?.let {
             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault()).format(Date(it * MILLIS))
         } ?: "—"

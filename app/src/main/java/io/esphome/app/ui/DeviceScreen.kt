@@ -268,7 +268,7 @@ private fun QuickAction(device: KnownDevice, e: EntityInfo, state: EntityState?)
 internal fun formatState(e: EntityInfo, state: EntityState?): String = when (state) {
     is EntityState.Sensor -> if (state.missing || state.value.isNaN()) "—" else
         String.format(Locale.ROOT, "%.${e.decimals}f %s", state.value, e.unit).trim()
-    is EntityState.Text -> if (state.missing) "—" else state.value.take(MAX_LABEL)
+    is EntityState.Text -> if (state.missing) "—" else shortLabel(state.value)
     is EntityState.Binary -> if (state.missing) "—" else if (state.on) "On" else "Off"
     is EntityState.Switch -> if (state.on) "On" else "Off"
     is EntityState.Light -> if (state.on) "On · ${(state.brightness * PERCENT).toInt()}%" else "Off"
@@ -313,3 +313,17 @@ private val CONTROL_KINDS = EntityKind.entries.toSet() - setOf(EntityKind.SENSOR
 private val DANGEROUS = listOf("restart", "shutdown", "factory_reset", "safe_mode")
 private const val PERCENT = 100
 private const val MAX_LABEL = 24
+
+/** A row label for a text value: its first line, cut with an ellipsis; the sheet shows all of it. */
+internal fun shortLabel(text: String): String {
+    val first = text.lineSequence().firstOrNull().orEmpty()
+    val cut = first.length > MAX_LABEL || first.length < text.trimEnd().length
+    return if (cut) first.take(MAX_LABEL).trimEnd() + "…" else first
+}
+
+/** The whole text of a text entity (text sensor, or a text that is not password-mode); null for other kinds. */
+internal fun fullText(e: EntityInfo, state: EntityState?): String? = when {
+    state is EntityState.Text -> if (state.missing) null else state.value
+    state is EntityState.Generic && e.kind == EntityKind.TEXT && "password" !in e.features -> state["value"]
+    else -> null
+}

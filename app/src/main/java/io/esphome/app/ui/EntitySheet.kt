@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,7 +63,13 @@ fun EntitySheet(device: KnownDevice, e: EntityInfo, online: Boolean, pending: Li
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(e.name, style = MaterialTheme.typography.headlineSmall)
-            Text(formatState(e, state), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light)
+            val text = fullText(e, state)
+            if (text != null && (text.contains('\n') || text.length > LONG_TEXT)) {
+                // Multi-line or long values (device info, version strings): all of it, selectable for copying.
+                SelectionContainer { Text(text, style = MaterialTheme.typography.bodyLarge) }
+            } else {
+                Text(formatState(e, state), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light)
+            }
             if (pending.any { it.objectId == e.objectId }) {
                 Text("A change is queued for when the device is back.", color = MaterialTheme.colorScheme.tertiary)
             }
@@ -211,3 +218,6 @@ private val PRESETS = listOf(
     Rgb(1f, 0f, 1f) to Color.Magenta,
     Rgb(1f, 1f, 1f) to Color.White,
 )
+
+/** Longer than this a text value is shown in body size instead of the large headline. */
+private const val LONG_TEXT = 24
