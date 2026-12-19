@@ -4,11 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
@@ -19,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.esphome.app.data.Commands
 import io.esphome.app.esphome.EntityInfo
@@ -42,11 +46,7 @@ fun GenericPanel(device: String, e: EntityInfo, state: EntityState.Generic?) {
         EntityKind.FAN -> FanPanel(e, state, act)
         EntityKind.COVER, EntityKind.VALVE -> PositionPanel(e, state, act)
         EntityKind.CLIMATE -> ClimatePanel(e, state, act)
-        EntityKind.LOCK -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { act("lock", emptyMap()) }) { Text("Lock") }
-            OutlinedButton(onClick = { act("unlock", emptyMap()) }) { Text("Unlock") }
-            if ("open" in e.features) OutlinedButton(onClick = { act("open", emptyMap()) }) { Text("Open") }
-        }
+        EntityKind.LOCK -> LockPanel(e, act)
         EntityKind.SIREN -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { act("turn_on", emptyMap()) }) { Text("Sound") }
             OutlinedButton(onClick = { act("turn_off", emptyMap()) }) { Text("Silence") }
@@ -95,6 +95,24 @@ private fun TextPanel(e: EntityInfo, state: EntityState.Generic?, act: (String, 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(text, { text = it }, Modifier.weight(1f), label = { Text(hint) }, singleLine = true)
         Button(onClick = { act("set", mapOf("value" to text.trim())) }) { Text("Set") }
+    }
+}
+
+@Composable
+private fun LockPanel(e: EntityInfo, act: (String, Map<String, String>) -> Unit) {
+    val codeField = rememberTextFieldState()
+    if ("code" in e.features) {
+        OutlinedSecureTextField(
+            codeField, Modifier.fillMaxWidth(), label = { Text("Code") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        )
+    }
+    val code = codeField.text.toString()
+    val args = if (code.isEmpty()) emptyMap() else mapOf("code" to code)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { act("lock", args) }) { Text("Lock") }
+        OutlinedButton(onClick = { act("unlock", args) }) { Text("Unlock") }
+        if ("open" in e.features) OutlinedButton(onClick = { act("open", args) }) { Text("Open") }
     }
 }
 

@@ -67,7 +67,7 @@ object DefaultAlerts {
  * The first value seen for an entity only primes it (starting next to an already-on sensor does not fire). Values are
  * kept across reconnects, so a change that happened while the link was down fires on the first update of the new
  * session, and one already reported does not fire again. A rule with [AlertRule.onlyWhile] is not judged until that
- * switch has reported, so a change arriving before the switch in a fresh session is held back instead of dropped.
+ * switch has reported (a switch missing from the firmware is ignored), so a change arriving before the switch in a fresh session is held back instead of dropped.
  *
  * Event entities have no lasting value: every report is an occurrence, so with [AlertTrigger.ANY_CHANGE] each one
  * fires, also when it repeats the previous event type. That needs the key of the entity that just reported.
@@ -89,8 +89,10 @@ class AlertEngine {
         for (rule in rules) {
             val entity = byObject[rule.objectId] ?: continue
             val state = states[entity.key] ?: continue
-            val condition = rule.onlyWhile?.let { id -> byObject[id]?.let { states[it.key] as? EntityState.Switch } }
-            if (rule.onlyWhile != null && condition == null) {
+            // A condition switch the firmware no longer has is ignored (fail open): a silent alarm is worse.
+            val conditionEntity = rule.onlyWhile?.let { byObject[it] }
+            val condition = conditionEntity?.let { states[it.key] as? EntityState.Switch }
+            if (conditionEntity != null && condition == null) {
                 held += rule.objectId
                 continue
             }

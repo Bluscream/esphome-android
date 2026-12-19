@@ -40,6 +40,19 @@ object GuardState {
     /** Live sessions by device name, for sending commands from the UI. */
     val clients: MutableMap<String, EspHomeClient> = java.util.concurrent.ConcurrentHashMap()
 
+    /** Devices whose session the app itself is ending (key change, forget): not reported as a lost connection. */
+    private val closing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** Ends [name]'s live session on purpose. The service reconnects at once if the device is still known. */
+    fun endSession(name: String) {
+        closing += name
+        val client = clients.remove(name)
+        if (client == null) closing.remove(name) else client.close()
+    }
+
+    /** True once for a session ended through [endSession]. */
+    fun endedOnPurpose(name: String): Boolean = closing.remove(name)
+
     fun update(change: (Status) -> Status) = _status.update(change)
 
     fun setDevice(link: DeviceLink) = update { it.copy(devices = it.devices + (link.name to link)) }

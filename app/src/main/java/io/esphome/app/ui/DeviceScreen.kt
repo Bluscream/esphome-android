@@ -64,6 +64,7 @@ import io.esphome.app.data.Repository
 import io.esphome.app.esphome.EntityInfo
 import io.esphome.app.esphome.EntityKind
 import io.esphome.app.esphome.EntityState
+import io.esphome.app.service.GuardState
 import io.esphome.app.service.Status
 import java.util.Locale
 
@@ -74,9 +75,10 @@ fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand
     val pending = queue.filter { it.device == device.name }
     val alerts by Repository.alerts.collectAsState()
     var open by remember { mutableStateOf<Int?>(null) }
-    DeviceHeader(device, online, pending.size)
+    var changingKey by remember(device.name) { mutableStateOf(false) }
+    DeviceHeader(device, online, pending.size) { changingKey = true }
     val needsKey by Repository.needsKey.collectAsState()
-    if (device.name in needsKey) KeyPrompt(device)
+    if (device.name in needsKey || changingKey) KeyPrompt(device, changing = device.name !in needsKey) { changingKey = false }
     if (device.entities.isEmpty()) {
         Section("Entities") {
             Text("Not known yet: entities are read when the app connects to this device (set it as the device in Settings).")
@@ -99,24 +101,35 @@ fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand
 
 /** Shown when the device refused the default key: its own key, stored and used from now on. */
 @Composable
-private fun KeyPrompt(device: KnownDevice) {
+private fun KeyPrompt(device: KnownDevice, changing: Boolean, done: () -> Unit) {
     val key = rememberTextFieldState()
     var problem by remember { mutableStateOf<String?>(null) }
-    Section("This device needs its own API key") {
-        Text("It refused the default key. Enter the `api: encryption: key:` from its YAML.", style = MaterialTheme.typography.bodySmall)
+    Section(if (changing) "Change this device's API key" else "This device needs its own API key") {
+        val why = if (changing) "Enter the new" else "It refused the default key. Enter the"
+        Text("$why `api: encryption: key:` from its YAML.", style = MaterialTheme.typography.bodySmall)
         OutlinedSecureTextField(key, Modifier.fillMaxWidth(), label = { Text("API key (base64)") })
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Button(onClick = {
             val entered = key.text.toString().trim()
             // SettingsCheck reads blank as "not set", which is fine for a setting but not for the key asked for here.
             problem = if (entered.isEmpty()) "Enter the key." else io.esphome.app.settings.SettingsCheck.problem(entered, "")
-            if (problem == null) Repository.setDeviceKey(device.name, entered)
+            if (problem == null) {
+                Repository.setDeviceKey(device.name, entered)
+                reconnect(device.name)
+                done()
+            }
         }) { Text("Save and connect") }
+        if (changing) TextButton(onClick = done) { Text("Cancel") }
     }
 }
 
+/** Ends the live session so the next one uses the key just set (the service starts it again). */
+private fun reconnect(device: String) {
+    GuardState.endSession(device)
+}
+
 @Composable
-private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int) {
+private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, changeKey: () -> Unit) {
     val context = LocalContext.current
     var details by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth()) {
@@ -159,7 +172,22 @@ private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int) {
                 InfoRow("Last seen", if (device.lastSeen > 0) ago(device.lastSeen) else "never")
                 InfoRow("Web server", if (device.webPort > 0) "port ${device.webPort}" else "—")
                 InfoRow("Entities", device.entities.size.toString())
-                TextButton(onClick = { Repository.forget(device.name) }) { Text("Forget this device") }
+                val ownKey = Repository.keyFor(device.name) != null
+                InfoRow("API key", if (ownKey) "its own" else "the default")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = changeKey) { Text(if (ownKey) "Change key" else "Set own key") }
+                    if (ownKey) {
+                        TextButton(onClick = {
+                            Repository.clearDeviceKey(device.name)
+                            reconnect(device.name)
+                        }) { Text("Use default key") }
+                    }
+                }
+                TextButton(onClick = {
+                    // End the live session first, or its next update would write the device straight back.
+                    GuardState.endSession(device.name)
+                    Repository.forget(device.name)
+                }) { Text("Forget this device") }
             }
         }
     }

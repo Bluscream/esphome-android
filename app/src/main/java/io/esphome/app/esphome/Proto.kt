@@ -99,6 +99,8 @@ class ProtoFields(bytes: ByteArray) {
         }
     }
 
+    /** Whether the message carried [field] at all (proto3 omits zero values, so absence can also mean 0). */
+    fun has(field: Int): Boolean = field in varints || field in lengths || field in fixed32s
     fun uint(field: Int): Long = varints[field]?.last() ?: 0L
     fun bool(field: Int): Boolean = uint(field) != 0L
     fun fixed32(field: Int): Int = fixed32s[field] ?: 0

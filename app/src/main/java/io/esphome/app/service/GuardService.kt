@@ -85,7 +85,7 @@ class GuardService : Service() {
         }
         // A dropped socket must be noticed and an alarm delivered with the screen off.
         wakeLock = wakeLock ?: getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "suitcase:guard")
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "esphome:connections")
             .apply { acquire() }
         if (job == null) {
             scope.launch(Dispatchers.IO) { BatteryExemptions.apply(packageName) }
@@ -240,7 +240,10 @@ class GuardService : Service() {
      */
     private suspend fun runDeviceGuarded(config: Config, name: String, found: Found) {
         try {
-            runDevice(config, name, found)
+            // A session the app ended on purpose (new key) starts again straight away; a forgotten device does not.
+            do {
+                val again = runDevice(config, name, found)
+            } while (again && name in Repository.devices.value)
         } catch (e: CancellationException) {
             markDisconnected(name, found)
             throw e
@@ -257,15 +260,18 @@ class GuardService : Service() {
         GuardState.setDevice(DeviceLink(name, Link.RETRYING, found.host, found.via, "Disconnected"))
     }
 
-    /** One device's session from connect to disconnect, with its alerts, queue flush and notifications. */
-    private suspend fun runDevice(config: Config, name: String, found: Found) {
+    /**
+     * One device's session from connect to disconnect, with its alerts, queue flush and notifications. Returns true
+     * when the app ended it on purpose and it should be started again.
+     */
+    private suspend fun runDevice(config: Config, name: String, found: Found): Boolean {
         val key = Repository.keyFor(name) ?: config.apiKey
         val psk = try {
             NoiseInitiator.decodePsk(key)
         } catch (_: ProtocolException) {
             Repository.markNeedsKey(name)
             GuardState.setDevice(DeviceLink(name, Link.NEEDS_KEY, found.host, found.via, "Stored key is invalid"))
-            return
+            return false
         }
         GuardState.setDevice(DeviceLink(name, Link.CONNECTING, found.host, found.via, "Connecting"))
         val started = System.currentTimeMillis()
@@ -280,6 +286,7 @@ class GuardService : Service() {
             setLink(Link.SEARCHING, summary())
         }
         if (failure != null) Log.i(TAG, "$name: session ended: ${failure.javaClass.simpleName}: ${failure.message}")
+        if (GuardState.endedOnPurpose(name)) return true
         when {
             failure is InvalidKeyException -> {
                 Repository.markNeedsKey(name)
@@ -292,6 +299,7 @@ class GuardService : Service() {
             }
         }
         setLink(Link.SEARCHING, summary())
+        return false
     }
 
     /** Runs one session; returns the error that ended it, or null for a clean disconnect. */

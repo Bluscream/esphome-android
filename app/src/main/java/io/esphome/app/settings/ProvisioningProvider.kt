@@ -44,7 +44,7 @@ object SettingsCheck {
  *   adb shell content write --uri content://io.esphome.app.provision/config < settings.json
  *     settings.json: {"ssid":"blu-tablet","password":"…","api_key":"…","keep_hotspot":true}
  *
- * Non-secret switches can still use `content call … --method set --extra keep_hotspot:b:true`.
+ * Non-secret values can still use `content call … --method set --extra keep_hotspot:b:true --extra hotspot_minutes:i:30`.
  *
  * The provider is guarded by WRITE_SECURE_SETTINGS (manifest and code), which the ADB shell holds and normal apps
  * cannot obtain. Absent keys keep their current value; refused values store nothing. The outcome is logged under
@@ -60,7 +60,9 @@ class ProvisioningProvider : ContentProvider() {
         if (e.containsKey("password") || e.containsKey("api_key") || e.containsKey("ota_password")) {
             return Bundle().apply { putString("result", "refused: send secrets with `content write` (adbd logs call extras)") }
         }
-        val values = e.keySet().associateWith { k -> if (k in BOOLEANS) e.getBoolean(k) else e.getString(k) }
+        // Bundle.get is the only accessor that returns any type (`:i:30` is an Int, `:s:30` a String).
+        @Suppress("DEPRECATION")
+        val values = e.keySet().associateWith { k -> e.get(k) }
         return Bundle().apply { putString("result", apply(ctx, values)) }
     }
 
@@ -105,7 +107,6 @@ class ProvisioningProvider : ContentProvider() {
             c.copy(
                 ssid = str("ssid", c.ssid),
                 password = password,
-                deviceName = str("device", c.deviceName),
                 apiKey = apiKey,
                 manualAddress = str("address", c.manualAddress),
                 keepHotspot = bool("keep_hotspot", c.keepHotspot),
@@ -129,6 +130,5 @@ class ProvisioningProvider : ContentProvider() {
     private companion object {
         const val TAG = "ESPHomeProvision"
         const val MINUTE_MS = 60_000L
-        val BOOLEANS = setOf("keep_hotspot", "logs_tab")
     }
 }

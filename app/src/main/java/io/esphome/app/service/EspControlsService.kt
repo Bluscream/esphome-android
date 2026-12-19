@@ -124,6 +124,8 @@ class EspControlsService : ControlsProviderService() {
                 EntityKind.SWITCH -> Commands.setSwitch(name, id, action.newState)
                 EntityKind.LIGHT -> Commands.setLight(name, id, on = action.newState)
                 EntityKind.LOCK -> Commands.action(name, id, if (action.newState) "lock" else "unlock")
+                EntityKind.COVER -> Commands.action(name, id, if (action.newState) "open" else "close")
+                EntityKind.VALVE -> Commands.action(name, id, "set_position", mapOf("position" to if (action.newState) "1" else "0"))
                 else -> Commands.action(name, id, if (action.newState) "turn_on" else "turn_off")
             }
             action is FloatAction -> when (entity.kind) {
@@ -179,7 +181,8 @@ class EspControlsService : ControlsProviderService() {
         val on = when (state) {
             is EntityState.Switch -> state.on
             is EntityState.Light -> state.on
-            is EntityState.Generic -> state["on"] == "true" || state["state"] == "locked"
+            is EntityState.Generic -> state["on"] == "true" || state["state"] == "locked" ||
+                (state["position"]?.toFloatOrNull() ?: 0f) > 0f
             else -> false
         }
         return when (e.kind) {
@@ -191,7 +194,8 @@ class EspControlsService : ControlsProviderService() {
                 val v = (state as? EntityState.Generic)?.get("value")?.toFloatOrNull() ?: e.min
                 range(id, RangeValues.of(e.min, e.max, v, e.step), RangeValues.format(e.unit))
             }
-            EntityKind.COVER, EntityKind.VALVE -> {
+            // Without position support the device only knows open and closed; a range would send positions it ignores.
+            EntityKind.COVER, EntityKind.VALVE -> if ("position" !in e.features) ToggleTemplate(id, ControlButton(on, "Toggle")) else {
                 val pos = ((state as? EntityState.Generic)?.get("position")?.toFloatOrNull() ?: 0f) * PERCENT
                 range(id, RangeValues.of(0f, PERCENT, pos, 1f), "%.0f%%")
             }

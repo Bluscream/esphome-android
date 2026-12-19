@@ -8,6 +8,7 @@ import io.esphome.app.data.KnownDevice
 import io.esphome.app.data.PendingCommand
 import io.esphome.app.data.QueueLogic
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -157,5 +158,20 @@ class ExtendedEntitiesTest {
 
     private companion object {
         const val KEY = 77
+    }
+
+    @Test
+    fun lockCodeIsSentOnlyWhenGiven() {
+        val plain = ProtoFields(ExtendedEntities.command(EntityKind.LOCK, KEY, "unlock", emptyMap())!!.second)
+        assertFalse(plain.has(3))
+        val coded = ProtoFields(ExtendedEntities.command(EntityKind.LOCK, KEY, "unlock", mapOf("code" to "1234"))!!.second)
+        assertTrue(coded.bool(3))
+        assertEquals("1234", coded.string(4))
+    }
+
+    @Test
+    fun climateWithoutFanModeHasNone() {
+        assertEquals("", state(47, ProtoWriter().uint(2, 3))["fan_mode"])
+        assertEquals("auto", state(47, ProtoWriter().uint(9, 2))["fan_mode"])
     }
 }

@@ -9,7 +9,7 @@ import org.junit.Test
 class SettingsTest {
     private val key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
     private val config = Config(
-        ssid = "blu-phone", password = "correct horse", deviceName = "esphome-suitcase", apiKey = key,
+        ssid = "blu-phone", password = "correct horse", apiKey = key,
         keepHotspot = true, serviceEnabled = true,
     )
 

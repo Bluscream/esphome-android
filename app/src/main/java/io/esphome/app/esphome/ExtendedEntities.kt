@@ -135,7 +135,8 @@ object ExtendedEntities {
                 "current" to num(f.float(3)), "target" to num(f.float(4)),
                 "target_low" to num(f.float(5)), "target_high" to num(f.float(6)),
                 "action" to (CLIMATE_ACTIONS[f.uint(8).toInt()] ?: "off"),
-                "fan_mode" to (f.string(11).ifEmpty { CLIMATE_FAN.getOrNull(f.uint(9).toInt()) ?: "" }),
+                // Enum 0 is "on"; reading an absent field as 0 would give fan-less devices a fan mode.
+                "fan_mode" to (f.string(11).ifEmpty { if (f.has(9)) CLIMATE_FAN.getOrNull(f.uint(9).toInt()) ?: "" else "" }),
                 "preset" to (f.string(13).ifEmpty { CLIMATE_PRESETS.getOrNull(f.uint(12).toInt()) ?: "" }),
                 "humidity" to num(f.float(14)),
             )
@@ -176,7 +177,11 @@ object ExtendedEntities {
                 else -> null
             }?.let { T.VALVE_COMMAND to it.toByteArray() }
             EntityKind.CLIMATE -> climate(w, action, args)?.let { T.CLIMATE_COMMAND to it }
-            EntityKind.LOCK -> LOCK_COMMANDS[action]?.let { T.LOCK_COMMAND to w.uint(2, it).toByteArray() }
+            EntityKind.LOCK -> LOCK_COMMANDS[action]?.let { cmd ->
+                w.uint(2, cmd)
+                args["code"]?.takeIf { it.isNotEmpty() }?.let { w.bool(3, true).string(4, it) }
+                T.LOCK_COMMAND to w.toByteArray()
+            }
             EntityKind.DATE -> parts(args["value"], '-')?.let { (y, m, d) ->
                 T.DATE_COMMAND to w.uint(2, y).uint(3, m).uint(4, d).toByteArray()
             }

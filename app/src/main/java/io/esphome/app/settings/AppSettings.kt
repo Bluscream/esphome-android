@@ -1,6 +1,7 @@
 package io.esphome.app.settings
 
 import android.content.Context
+import android.os.Build
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -17,7 +18,6 @@ data class Config(
     val ssid: String,
     val password: String,
     /** ESPHome `name:`, used for mDNS lookup and to verify the device found by a scan. */
-    val deviceName: String,
     /** Base64 `api: encryption: key:` of the device. */
     val apiKey: String,
     /** Restart the hotspot via Shizuku whenever it goes down. */
@@ -50,7 +50,6 @@ class AppSettings(private val context: Context) {
         Config(
             ssid = p[SSID] ?: defaultSsid(),
             password = p[PASSWORD] ?: "",
-            deviceName = p[DEVICE] ?: DEFAULT_DEVICE,
             apiKey = p[API_KEY] ?: "",
             keepHotspot = p[KEEP_HOTSPOT] ?: true,
             serviceEnabled = p[SERVICE_ENABLED] ?: false,
@@ -67,7 +66,6 @@ class AppSettings(private val context: Context) {
         context.store.edit { p ->
             p[SSID] = c.ssid.trim()
             p[PASSWORD] = c.password
-            p[DEVICE] = c.deviceName.trim()
             p[API_KEY] = c.apiKey.trim()
             p[KEEP_HOTSPOT] = c.keepHotspot
             p[SERVICE_ENABLED] = c.serviceEnabled
@@ -82,16 +80,13 @@ class AppSettings(private val context: Context) {
         context.store.edit { it[SERVICE_ENABLED] = enabled }
     }
 
-    /** blu-tablet on tablets, blu-phone otherwise: the two hotspots the suitcase firmware knows. */
-    private fun defaultSsid(): String =
-        if (context.resources.configuration.smallestScreenWidthDp >= TABLET_DP) "blu-tablet" else "blu-phone"
+    /** A starting hotspot name; devices only join it when their firmware lists it, so provisioning sets the real one. */
+    private fun defaultSsid(): String = "ESPHome-${Build.MODEL.filter { it.isLetterOrDigit() }.take(MODEL_CHARS)}"
 
     private companion object {
-        const val DEFAULT_DEVICE = "esphome-suitcase"
-        const val TABLET_DP = 600
+        const val MODEL_CHARS = 12
         val SSID = stringPreferencesKey("ssid")
         val PASSWORD = stringPreferencesKey("password")
-        val DEVICE = stringPreferencesKey("device")
         val API_KEY = stringPreferencesKey("api_key")
         val KEEP_HOTSPOT = booleanPreferencesKey("keep_hotspot")
         val SERVICE_ENABLED = booleanPreferencesKey("service_enabled")

@@ -63,7 +63,10 @@ object Repository {
         )
     }
 
-    fun sessionEntities(name: String, entities: Map<Int, EntityInfo>) = edit(name) { it.copy(entities = entities, lastSeen = now()) }
+    /** The firmware's current entity list; states of entities it no longer has are dropped with it. */
+    fun sessionEntities(name: String, entities: Map<Int, EntityInfo>) = edit(name) {
+        it.copy(entities = entities, states = it.states.filterKeys { k -> k in entities }, lastSeen = now())
+    }
 
     fun sessionStates(name: String, states: Map<Int, EntityState>) {
         _devices.update { all ->
@@ -138,6 +141,13 @@ object Repository {
 
     fun setDeviceKey(device: String, key: String) {
         _keys.update { it + (device to key.trim()) }
+        _needsKey.update { it - device }
+        saveKeys()
+    }
+
+    /** Goes back to the default key for [device]. */
+    fun clearDeviceKey(device: String) {
+        _keys.update { it - device }
         _needsKey.update { it - device }
         saveKeys()
     }

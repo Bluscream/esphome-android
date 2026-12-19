@@ -55,7 +55,7 @@ class AlertEngineTest {
         val e = AlertEngine()
         e.update(rules, entities, states(armed = true, buzzer = false, shock = false))
         // New session: buzzer reported before the armed switch; held back, not swallowed.
-        assertEquals(0, e.update(rules, entities - 1, mapOf(2 to EntityState.Switch(2, true))).size)
+        assertEquals(0, e.update(rules, entities, mapOf(2 to EntityState.Switch(2, true))).size)
         assertEquals(1, e.update(rules, entities, states(armed = true, buzzer = true, shock = false)).size)
         assertEquals(0, e.update(rules, entities, states(armed = true, buzzer = true, shock = false)).size)
     }
@@ -111,5 +111,13 @@ class AlertEngineTest {
         val e = AlertEngine()
         e.update(listOf(rule), entities, mapOf(2 to EntityState.Switch(2, true)))
         assertEquals(1, e.update(listOf(rule), entities, mapOf(2 to EntityState.Switch(2, false))).size)
+    }
+
+    @Test
+    fun conditionMissingFromFirmwareIsIgnored() {
+        val withoutArm = entities - 1
+        val e = AlertEngine()
+        e.update(rules, withoutArm, mapOf(2 to EntityState.Switch(2, false), 3 to EntityState.Binary(3, false, false)))
+        assertEquals(1, e.update(rules, withoutArm, mapOf(2 to EntityState.Switch(2, false), 3 to EntityState.Binary(3, true, false))).size)
     }
 }

@@ -8,6 +8,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.zip.Deflater
 import java.util.zip.GZIPOutputStream
 
@@ -31,12 +33,21 @@ class EspOta(
 ) {
     fun upload(firmware: ByteArray, progress: (Float) -> Unit = {}) {
         if (firmware.isEmpty()) throw OtaException("the firmware file is empty")
-        Socket().use { s ->
+        val watchdog = Executors.newSingleThreadScheduledExecutor()
+        try {
+            Socket().use { s -> transfer(s, firmware, progress, WriteWatchdog(s, watchdog)) }
+        } finally {
+            watchdog.shutdownNow()
+        }
+    }
+
+    private fun transfer(s: Socket, firmware: ByteArray, progress: (Float) -> Unit, output: WriteWatchdog) {
+        run {
             s.connect(InetSocketAddress(host, port), timeoutMs)
-            s.soTimeout = timeoutMs
+            // espota2 waits up to 60 s for setup answers; slow devices erase flash during "prepare".
+            s.soTimeout = SETUP_TIMEOUT_MS
             s.tcpNoDelay = true
             val input = DataInputStream(s.getInputStream())
-            val output = s.getOutputStream()
             output.send(MAGIC)
             val (ok, version) = input.read(2, "version")
             check(ok, RESPONSE_OK, "version")
@@ -56,8 +67,7 @@ class EspOta(
             var offset = 0
             while (offset < payload.size) {
                 val end = minOf(offset + BLOCK, payload.size)
-                output.write(payload, offset, end - offset)
-                output.flush()
+                output.send(payload.copyOfRange(offset, end))
                 offset = end
                 if (version >= 2) {
                     try {
@@ -83,7 +93,7 @@ class EspOta(
         }
     }
 
-    private fun authenticate(input: DataInputStream, output: OutputStream) {
+    private fun authenticate(input: DataInputStream, output: WriteWatchdog) {
         val method = input.read(1, "auth")[0].toUByte().toInt()
         val (algorithm, nonceSize) = when (method) {
             RESPONSE_AUTH_OK -> return
@@ -119,9 +129,32 @@ class EspOta(
         throw OtaLinkException("$step: connection lost (${e.message})")
     }
 
-    private fun OutputStream.send(bytes: ByteArray) {
-        write(bytes)
-        flush()
+    /**
+     * Socket writes have no timeout of their own: a device that stops reading would block forever once the send
+     * buffer is full. Each write closes the socket if it takes longer than [DATA_TIMEOUT_MS].
+     */
+    private class WriteWatchdog(private val socket: Socket, private val timer: java.util.concurrent.ScheduledExecutorService) {
+        private val out: OutputStream by lazy { socket.getOutputStream() }
+
+        private fun closeQuietly() {
+            try {
+                socket.close()
+            } catch (_: IOException) {
+                // Closing is the point; a failure to close changes nothing.
+            }
+        }
+
+        fun send(bytes: ByteArray) {
+            val alarm = timer.schedule(::closeQuietly, DATA_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+            try {
+                out.write(bytes)
+                out.flush()
+            } catch (e: IOException) {
+                throw OtaLinkException("sending: connection lost (${e.message})")
+            } finally {
+                alarm.cancel(false)
+            }
+        }
     }
 
     companion object {
@@ -129,6 +162,7 @@ class EspOta(
         const val DEFAULT_PORT_ESP32 = 3232
         const val DEFAULT_PORT = DEFAULT_PORT_ESP8266
         private const val TIMEOUT_MS = 20_000
+        private const val SETUP_TIMEOUT_MS = 60_000
         private const val DATA_TIMEOUT_MS = 160_000
         private const val BLOCK = 8192
         private const val SHA256_HEX = 64

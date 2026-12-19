@@ -114,7 +114,10 @@ class DeviceFinder(private val context: Context) {
             }
             lock.release()
         }
-        return names.mapNotNull { n -> withTimeoutOrNull(MDNS_TIMEOUT_MS) { resolve(n) }?.let { n to it } }.toMap()
+        suspend fun one(n: String) = withTimeoutOrNull(MDNS_TIMEOUT_MS) { resolve(n) }?.let { n to it }
+        // Before Android 14 NsdManager refuses a second resolve while one runs (FAILURE_ALREADY_ACTIVE).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return names.mapNotNull { one(it) }.toMap()
+        return coroutineScope { names.map { n -> async { one(n) } }.awaitAll() }.filterNotNull().toMap()
     }
 
     /** Every address of a /24 around [net] that answers as an ESPHome device: name → IP. */
