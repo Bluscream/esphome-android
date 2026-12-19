@@ -177,16 +177,19 @@ internal object WifiTracker {
         lp.routes.filter { it.isDefaultRoute }.mapNotNull { (it.gateway as? Inet4Address)?.hostAddress }
     }.distinct()
 
-    private fun bind(socket: java.net.Socket, host: String) {
-        val network = networkFor(host) ?: return
-        try {
+    private fun bind(socket: java.net.Socket, host: String): String {
+        val network = networkFor(host) ?: return "default route (no Wi-Fi subnet holds $host)"
+        val iface = links[network]?.interfaceName ?: "?"
+        return try {
             network.bindSocket(socket)
             SocketRouting.blockedByVpn.value = false
+            "$iface (network $network)"
         } catch (e: java.io.IOException) {
             // EPERM: this app is inside a VPN that is not bypassable, which forbids picking another network.
             if (e.cause is android.system.ErrnoException || "EPERM" in e.message.orEmpty()) SocketRouting.blockedByVpn.value = true
             // The network went away in between; the unbound socket still gets its chance.
             AppLog.d("ESPHomeHotspot", "cannot bind to the Wi-Fi network: ${e.message}")
+            "default route (binding to $iface refused: ${e.message})"
         }
     }
 

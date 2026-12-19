@@ -12,8 +12,9 @@ import java.net.Socket
  * package stays plain JVM code for the unit tests.
  */
 object SocketRouting {
+    /** Binds and returns how the socket will leave (for the logs): "wlan0 (network 110)", "default route", … */
     @Volatile
-    var binder: (Socket, String) -> Unit = { _, _ -> }
+    var binder: (Socket, String) -> String = { _, _ -> "default route" }
 
     /**
      * Set while a VPN that does not allow bypassing keeps sockets off a local Wi-Fi without internet (Android
@@ -22,5 +23,5 @@ object SocketRouting {
     val blockedByVpn = MutableStateFlow(false)
 
     /** Call before `connect`; [host] is the address about to be connected to. */
-    fun prepare(socket: Socket, host: String) = binder(socket, host)
+    fun prepare(socket: Socket, host: String): String = binder(socket, host)
 }

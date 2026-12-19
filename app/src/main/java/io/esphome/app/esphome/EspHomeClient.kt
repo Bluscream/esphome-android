@@ -60,6 +60,15 @@ class EspHomeClient(
      * Connects and serves the session until the device disconnects, the link dies, or the caller is cancelled.
      * Throws IOException when the link fails; returns normally after [close] or a device-initiated disconnect.
      */
+    /** How far the current/last session got, for the logs: "connecting", "connected …", "handshake ok", … */
+    @Volatile var stage: String = "not started"
+        private set
+
+    private fun stage(text: String) {
+        stage = text
+        log?.invoke("stage $text")
+    }
+
     suspend fun run(expectedName: String?) {
         try {
             session(expectedName)
@@ -90,8 +99,10 @@ class EspHomeClient(
         }
         try {
             runInterruptible(Dispatchers.IO) {
-                SocketRouting.prepare(s, host)
+                val route = SocketRouting.prepare(s, host)
+                stage("connecting to $host:$port via $route")
                 s.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+                stage("TCP connected from ${s.localAddress?.hostAddress}:${s.localPort}, starting the Noise handshake")
                 // A device that accepts but never answers must not stall the guard for the full read timeout.
                 s.soTimeout = HANDSHAKE_TIMEOUT_MS
                 s.tcpNoDelay = true
@@ -99,11 +110,13 @@ class EspHomeClient(
             val t = NoiseTransport(s.getInputStream(), s.getOutputStream())
             runInterruptible(Dispatchers.IO) {
                 t.handshake(psk) { hello ->
+                    stage("server hello from '${hello.name}' (${hello.mac.ifBlank { "no MAC" }})")
                     if (expectedName != null && hello.name.isNotEmpty() && hello.name != expectedName) {
                         throw ProtocolException("found '${hello.name}' at $host, expected '$expectedName'")
                     }
                 }
             }
+            stage("handshake ok, key accepted")
             s.soTimeout = READ_TIMEOUT_MS
             transport = t
             t.send(MsgType.HELLO_REQUEST, Messages.hello(clientInfo))
@@ -168,6 +181,7 @@ class EspHomeClient(
                 MsgType.HELLO_RESPONSE, MsgType.PING_RESPONSE -> Unit
                 MsgType.DEVICE_INFO_RESPONSE -> _device.value = Messages.deviceInfo(data)
                 MsgType.LIST_ENTITIES_DONE -> {
+                    stage("entities listed (${_entities.value.size}), subscribing")
                     t.send(MsgType.SUBSCRIBE_STATES, ByteArray(0))
                     if (deviceLog != null) t.send(MsgType.SUBSCRIBE_LOGS_REQUEST, Messages.subscribeLogs(LOG_LEVEL_INFO))
                     _ready.value = true

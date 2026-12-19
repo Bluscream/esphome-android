@@ -45,6 +45,10 @@ class ApWatcher(context: Context) {
     @Synchronized
     fun hold(ssid: String, password: String) {
         if (requested == ssid && !unavailable) return
+        if (requested != null) {
+            val why = if (failed) "it ended (not found, refused or lost)" else "it neither joined nor failed within ${STUCK_MS / 1000} s"
+            AppLog.i(TAG, "renewing the request for $requested: $why")
+        }
         release()
         val specifier = WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(password).build()
         val request = NetworkRequest.Builder()
@@ -53,11 +57,22 @@ class ApWatcher(context: Context) {
             .setNetworkSpecifier(specifier)
             .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                AppLog.i(TAG, "Android joined $ssid (network $network)")
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                AppLog.d(TAG, "$ssid capabilities: $caps")
+            }
+
             override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
                 WifiTracker.addRequested(network, lp)
                 gateway = lp.routes.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
                     ?: lp.linkAddresses.firstNotNullOfOrNull { la -> (la.address as? Inet4Address)?.let { gatewayGuess(it) } }
-                AppLog.i(TAG, "joined $ssid, device at $gateway")
+                AppLog.i(
+                    TAG,
+                    "$ssid link: ${lp.interfaceName} ${lp.linkAddresses.joinToString()} routes ${lp.routes.joinToString { it.toString() }}; device at $gateway",
+                )
             }
 
             override fun onLost(network: Network) {
@@ -69,6 +84,7 @@ class ApWatcher(context: Context) {
 
             override fun onUnavailable() {
                 failed = true
+                AppLog.i(TAG, "$ssid not joined within ${REQUEST_TIMEOUT_MS / 1000} s: not in range, not approved or the password is wrong")
             }
         }
         requested = ssid

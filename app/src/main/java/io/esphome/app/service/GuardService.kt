@@ -248,6 +248,7 @@ class GuardService : Service() {
                 // The sweep only probes the default port, so only sessions there make a host not worth sweeping.
                 val busyHosts = busy.filter { it.second == EspHomeClient.DEFAULT_PORT }.mapTo(HashSet()) { it.first }
                 finder.discover(nets, candidates.filter { (it.host to it.port) !in busy }, sweep = SearchPolicy.sweep(rounds++), skip = busyHosts, onFound = start)
+                tryGateways(busy, connect)
                 setLink(Link.SEARCHING, summary())
             } catch (e: CancellationException) {
                 throw e
@@ -256,6 +257,26 @@ class GuardService : Service() {
                 AppLog.w(TAG, "discovery round failed", e)
             }
             delay(DISCOVERY_MS)
+        }
+    }
+
+    /**
+     * A full session attempt at the gateway of every Wi-Fi the phone is a client of (and of a joined device access
+     * point) for each offline device, not only the quick name probe: on a device's own access point the gateway is
+     * the device, and a firmware that drops the probe may still take a real session. The session's handshake
+     * checks the name, so trying a device that is not there just fails and is logged with how far it got.
+     */
+    private fun tryGateways(busy: Set<Pair<String, Int>>, connect: (String, Found) -> Unit) {
+        val gateways = (hotspot.stationGateways() + listOfNotNull(apWatcher.gateway)).distinct()
+            .filter { (it to EspHomeClient.DEFAULT_PORT) !in busy }
+        if (gateways.isEmpty()) return
+        val status = GuardState.status.value
+        val offline = (Repository.devices.value.keys - Repository.forgotten.value).filter { !status.online(it) }.sorted().take(MAX_GATEWAY_TRIES)
+        for (gw in gateways) {
+            for (name in offline) {
+                AppLog.i(TAG, "trying the Wi-Fi gateway $gw", device = name)
+                connect(name, Found(gw, "Wi-Fi gateway"))
+            }
         }
     }
 
@@ -371,7 +392,13 @@ class GuardService : Service() {
         val client = EspHomeClient(
             host, psk, "ESPHome (${android.os.Build.MODEL})", found.port,
             // Not every state: with several devices that chatter evicts everything else from a small log buffer.
-            log = { msg -> if (!msg.startsWith("state ")) Log.d("ESPHomeApi", "$name: $msg") },
+            log = { msg ->
+                when {
+                    // Connection steps go to the device's own log, so a failure shows how far it got.
+                    msg.startsWith("stage ") -> AppLog.i("ESPHomeApi", msg.removePrefix("stage "), device = name)
+                    !msg.startsWith("state ") -> Log.d("ESPHomeApi", "$name: $msg")
+                }
+            },
             deviceLog = { level, text ->
                 Log.println(logPriority(level), deviceTag, text)
                 LogBook.add(name, "esp $text")
@@ -445,6 +472,7 @@ class GuardService : Service() {
         private const val HOTSPOT_CHECK_MS = 10_000L
         private const val DISCOVERY_MS = 15_000L
         private const val AP_CHECK_MS = 10_000L
+        private const val MAX_GATEWAY_TRIES = 3
 
         fun start(context: Context) = context.startForegroundService(Intent(context, GuardService::class.java))
 

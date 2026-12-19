@@ -215,10 +215,13 @@ class DeviceFinder(private val context: Context) {
 
 /** Opens the API port and reads the Noise server hello, which carries the device name, without a key. */
 internal suspend fun probeName(ip: String, port: Int, timeoutMs: Int, quiet: Boolean = false): String? = withContext(Dispatchers.IO) {
+    var stage = "binding"
     runCatching {
         Socket().use { s ->
-            SocketRouting.prepare(s, ip)
+            val route = SocketRouting.prepare(s, ip)
+            stage = "connecting via $route"
             s.connect(InetSocketAddress(ip, port), timeoutMs)
+            stage = "connected from ${s.localAddress?.hostAddress}, waiting for the server hello"
             s.soTimeout = timeoutMs * 2
             s.getOutputStream().apply {
                 // Client hello plus a dummy handshake frame: the device answers with its server hello first.
@@ -226,12 +229,18 @@ internal suspend fun probeName(ip: String, port: Int, timeoutMs: Int, quiet: Boo
                 flush()
             }
             val input = DataInputStream(s.getInputStream())
-            if (input.readUnsignedByte() != 1) return@runCatching null
+            val indicator = input.readUnsignedByte()
+            if (indicator != 1) {
+                stage = "answered with indicator byte $indicator (not ESPHome's encrypted API: plaintext API or another service)"
+                if (!quiet) io.esphome.app.data.AppLog.i("ESPHomeFinder", "probe $ip:$port: $stage")
+                return@runCatching null
+            }
+            stage = "reading the server hello"
             val payload = ByteArray(input.readUnsignedShort()).also { input.readFully(it) }
             NoiseTransport.parseServerHello(payload).name
         }
     }.onFailure { e ->
         // A sweep hits mostly empty addresses; only failures of real candidates are worth a log line.
-        if (!quiet) io.esphome.app.data.AppLog.d("ESPHomeFinder", "probe $ip:$port: ${e.javaClass.simpleName}: ${e.message}")
+        if (!quiet) io.esphome.app.data.AppLog.i("ESPHomeFinder", "probe $ip:$port failed while $stage: ${e.javaClass.simpleName}: ${e.message}")
     }.getOrNull()
 }
