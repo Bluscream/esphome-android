@@ -95,7 +95,12 @@ class ApWatcher(context: Context) {
 
             override fun onUnavailable() = ifCurrent(this) {
                 failed = true
-                note(ssid, "not joined", "$ssid not joined within ${REQUEST_TIMEOUT_MS / 1000} s: not in range, not approved or the password is wrong")
+                val secs = (System.currentTimeMillis() - since) / 1000
+                // At once (well before the timeout) means Android refused it outright, e.g. while the phone's own
+                // hotspot runs; after the timeout the access point was not found, approved or accepted.
+                val why = if (secs < REQUEST_TIMEOUT_MS / 1000 - 1) "refused by Android after $secs s (is the phone's hotspot on?)" else
+                    "not joined within ${REQUEST_TIMEOUT_MS / 1000} s: not in range, not approved or the password is wrong"
+                note(ssid, "not joined", "$ssid $why")
             }
         }
         requested = ssid

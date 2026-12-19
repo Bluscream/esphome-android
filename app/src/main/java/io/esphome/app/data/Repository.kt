@@ -132,6 +132,7 @@ object Repository {
         // Remembered as forgotten, or discovery would add it straight back while it is still in reach.
         _forgotten.update { it + name }
         saveForgotten()
+        io.esphome.app.logs.LogBook.clear(name)
         _devices.update { it - name }
         saveDevices()
         _keys.update { it - name }

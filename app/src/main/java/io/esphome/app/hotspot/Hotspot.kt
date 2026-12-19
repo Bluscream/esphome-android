@@ -129,6 +129,8 @@ internal object WifiTracker {
     private val ifaces = java.util.concurrent.ConcurrentHashMap<Network, String>()
     private val links = java.util.concurrent.ConcurrentHashMap<Network, LinkProperties>()
     private val localOnly: MutableSet<Network> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Networks Android validated (reached the internet through): a home router there is never a device. */
+    private val validated: MutableSet<Network> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     @Volatile private var registered = false
     private val primed = java.util.concurrent.CountDownLatch(1)
 
@@ -174,8 +176,11 @@ internal object WifiTracker {
         }?.key
     }
 
-    /** IPv4 gateways of the Wi-Fi client networks: on an ESPHome fallback access point that is the device itself. */
-    fun gateways(): List<String> = links.filterKeys { it !in localOnly }.values.flatMap { lp ->
+    /**
+     * IPv4 gateways of Wi-Fi client networks without internet: on an ESPHome fallback access point that is the
+     * device itself. Validated networks (home Wi-Fi) are left out, so the home router is not tried as a device.
+     */
+    fun gateways(): List<String> = links.filterKeys { it !in localOnly && it !in validated }.values.flatMap { lp ->
         lp.routes.filter { it.isDefaultRoute }.mapNotNull { (it.gateway as? Inet4Address)?.hostAddress }
     }.distinct()
 
@@ -213,6 +218,7 @@ internal object WifiTracker {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 // From Android 15 the device's own hotspot is a Wi-Fi network too, marked LOCAL_NETWORK.
                 if (isLocalOnly(caps)) localOnly.add(network) else localOnly.remove(network)
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) validated.add(network) else validated.remove(network)
             }
 
             override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
@@ -225,6 +231,7 @@ internal object WifiTracker {
                 ifaces.remove(network)
                 links.remove(network)
                 localOnly.remove(network)
+                validated.remove(network)
                 SocketRouting.blockedByVpn.value = false
             }
         })
