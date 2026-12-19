@@ -64,7 +64,7 @@ class DeviceFinder(private val context: Context) {
      */
     suspend fun discover(
         nets: List<LocalNet>,
-        candidates: List<Pair<String, String>>,
+        candidates: List<Found>,
         sweep: Boolean,
         skip: Set<String> = emptySet(),
         onFound: (String, Found) -> Unit = { _, _ -> },
@@ -75,8 +75,8 @@ class DeviceFinder(private val context: Context) {
             if (found.putIfAbsent(name, where) == null) onFound(name, where)
         }
         val gate = Semaphore(PARALLEL)
-        candidates.distinctBy { it.first }.map { (ip, via) ->
-            async(Dispatchers.IO) { gate.withPermit { probe(ip, CANDIDATE_TIMEOUT_MS)?.let { add(it, Found(ip, via)) } } }
+        candidates.distinctBy { it.host to it.port }.map { c ->
+            async(Dispatchers.IO) { gate.withPermit { probe(c.host, CANDIDATE_TIMEOUT_MS, port = c.port)?.let { add(it, c) } } }
         }.awaitAll()
         for ((name, ip) in mdnsAll()) add(name, Found(ip, "mDNS"))
         if (sweep) {
@@ -197,27 +197,8 @@ class DeviceFinder(private val context: Context) {
         }
     }
 
-    /** Opens port 6053 and reads the Noise server hello, which carries the device name, without a key. */
-    suspend fun probe(ip: String, timeoutMs: Int = CANDIDATE_TIMEOUT_MS, quiet: Boolean = false): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            Socket().use { s ->
-                s.connect(InetSocketAddress(ip, EspHomeClient.DEFAULT_PORT), timeoutMs)
-                s.soTimeout = timeoutMs * 2
-                s.getOutputStream().apply {
-                    // Client hello plus a dummy handshake frame: the device answers with its server hello first.
-                    write(byteArrayOf(1, 0, 0, 1, 0, 1, 0))
-                    flush()
-                }
-                val input = DataInputStream(s.getInputStream())
-                if (input.readUnsignedByte() != 1) return@runCatching null
-                val payload = ByteArray(input.readUnsignedShort()).also { input.readFully(it) }
-                NoiseTransport.parseServerHello(payload).name
-            }
-        }.onFailure { e ->
-            // A sweep hits mostly empty addresses; only failures of real candidates are worth a log line.
-            if (!quiet) android.util.Log.d("ESPHomeFinder", "probe $ip: ${e.javaClass.simpleName}: ${e.message}")
-        }.getOrNull()
-    }
+    suspend fun probe(ip: String, timeoutMs: Int = CANDIDATE_TIMEOUT_MS, quiet: Boolean = false, port: Int = EspHomeClient.DEFAULT_PORT): String? =
+        probeName(ip, port, timeoutMs, quiet)
 
     private companion object {
         const val SERVICE_TYPE = "_esphomelib._tcp"
@@ -228,4 +209,26 @@ class DeviceFinder(private val context: Context) {
         const val PARALLEL = 24
         const val LAST_HOST = 254
     }
+}
+
+/** Opens the API port and reads the Noise server hello, which carries the device name, without a key. */
+internal suspend fun probeName(ip: String, port: Int, timeoutMs: Int, quiet: Boolean = false): String? = withContext(Dispatchers.IO) {
+    runCatching {
+        Socket().use { s ->
+            s.connect(InetSocketAddress(ip, port), timeoutMs)
+            s.soTimeout = timeoutMs * 2
+            s.getOutputStream().apply {
+                // Client hello plus a dummy handshake frame: the device answers with its server hello first.
+                write(byteArrayOf(1, 0, 0, 1, 0, 1, 0))
+                flush()
+            }
+            val input = DataInputStream(s.getInputStream())
+            if (input.readUnsignedByte() != 1) return@runCatching null
+            val payload = ByteArray(input.readUnsignedShort()).also { input.readFully(it) }
+            NoiseTransport.parseServerHello(payload).name
+        }
+    }.onFailure { e ->
+        // A sweep hits mostly empty addresses; only failures of real candidates are worth a log line.
+        if (!quiet) android.util.Log.d("ESPHomeFinder", "probe $ip:$port: ${e.javaClass.simpleName}: ${e.message}")
+    }.getOrNull()
 }

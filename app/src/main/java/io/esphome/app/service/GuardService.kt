@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.util.Log
 import io.esphome.app.data.AlertEngine
 import io.esphome.app.data.Commands
+import io.esphome.app.data.KnownDevice
 import io.esphome.app.data.Repository
 import io.esphome.app.discovery.DeviceFinder
 import io.esphome.app.logs.DeviceLogs
@@ -41,6 +42,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
+
+/**
+ * Addresses worth probing directly: hotspot clients (Espressif MACs first), last known addresses and the fixed
+ * address from the settings, which is the only one that can carry a port of its own.
+ */
+internal fun searchCandidates(clients: List<ClientInfo>, known: Collection<KnownDevice>, manual: Found?): List<Found> =
+    clients.sortedBy { !it.client.looksLikeEsp }.map { Found(it.client.ip, "hotspot client") } +
+        known.filter { it.lastIp.isNotBlank() }.map { Found(it.lastIp, it.foundVia.ifBlank { "last address" }) } +
+        listOfNotNull(manual)
 
 /** Keeps the hotspot up, finds every ESPHome device in reach, stays connected to all of them, raises notifications. */
 class GuardService : Service() {
@@ -206,22 +216,22 @@ class GuardService : Service() {
         // Known devices first, straight at their last address: the session's own handshake checks the name, so a
         // reused address just fails and discovery takes over. Reconnects in about a second instead of a full round.
         // Only an attempt, not a sighting: "last seen" must not jump to now for a device that is away.
+        val manual = Found.manual(config.manualAddress)
         for (d in Repository.devices.value.values) {
-            if (d.lastIp.isNotBlank()) connect(d.name, Found(d.lastIp, d.foundVia.ifBlank { "last address" }))
+            // The registry keeps no port; a device at the fixed address is reached on that address's port.
+            if (d.lastIp.isNotBlank()) connect(d.name, manual?.takeIf { it.host == d.lastIp } ?: Found(d.lastIp, d.foundVia.ifBlank { "last address" }))
         }
         var rounds = 0
         while (true) {
             try {
                 val nets = listOfNotNull(hotspot.current(), hotspot.station())
-                val candidates = GuardState.status.value.clients.sortedBy { !it.client.looksLikeEsp }.map { it.client.ip to "hotspot client" } +
-                    Repository.devices.value.values.filter { it.lastIp.isNotBlank() }.map { it.lastIp to it.foundVia.ifBlank { "last address" } } +
-                    listOfNotNull(Found.manual(config.manualAddress)?.let { it.host to "manual address" })
+                val candidates = searchCandidates(GuardState.status.value.clients, Repository.devices.value.values, manual)
                 // Devices with a live session are not probed again: the probe's dummy handshake makes the
                 // firmware log a HANDSHAKESTATE_READ_FAILED warning every round.
                 val busy = synchronized(sessions) {
                     GuardState.status.value.devices.values.filter { sessions[it.name]?.isActive == true }.mapTo(HashSet()) { it.host }
                 }
-                finder.discover(nets, candidates.filter { it.first !in busy }, sweep = SearchPolicy.sweep(rounds++), skip = busy, onFound = start)
+                finder.discover(nets, candidates.filter { it.host !in busy }, sweep = SearchPolicy.sweep(rounds++), skip = busy, onFound = start)
                 setLink(Link.SEARCHING, summary())
             } catch (e: CancellationException) {
                 throw e

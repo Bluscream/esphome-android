@@ -25,9 +25,35 @@ class FoundTest {
         assertEquals(Found("192.168.2.4", "manual address", 16053), Found.manual("192.168.2.4:16053"))
     }
 
+    /** Regression: probes always went to port 6053, so a device on another port was never found. */
+    @Test
+    fun probeReadsTheNameOnTheGivenPort() {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val device = kotlin.concurrent.thread(isDaemon = true) {
+                server.accept().use { socket ->
+                    val hello = byteArrayOf(1) + "esphome-suitcase\u0000AA:BB:CC:DD:EE:FF\u0000".encodeToByteArray()
+                    socket.getOutputStream().write(byteArrayOf(1, 0, hello.size.toByte()) + hello)
+                    socket.getOutputStream().flush()
+                    // Until the probe hangs up.
+                    val input = socket.getInputStream()
+                    while (true) {
+                        if (input.read() < 0) break
+                    }
+                }
+            }
+            val name = kotlinx.coroutines.runBlocking { probeName("127.0.0.1", server.localPort, PROBE_TIMEOUT_MS) }
+            device.join(PROBE_TIMEOUT_MS.toLong())
+            assertEquals("esphome-suitcase", name)
+        }
+    }
+
     @Test
     fun rejectsBadPort() {
         assertNull(Found.manual("host:abc"))
         assertNull(Found.manual("host:70000"))
+    }
+
+    private companion object {
+        const val PROBE_TIMEOUT_MS = 2_000
     }
 }
