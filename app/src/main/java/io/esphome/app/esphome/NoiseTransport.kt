@@ -18,8 +18,12 @@ class NoiseTransport(input: InputStream, private val output: OutputStream) {
     private var send: CipherState? = null
     private var receive: CipherState? = null
 
-    /** Runs the handshake; throws [InvalidKeyException] when the device rejects the PSK. */
-    fun handshake(psk: ByteArray): ServerHello {
+    /**
+     * Runs the handshake; throws [InvalidKeyException] when the device rejects the PSK. [onHello] sees the device's
+     * name before the key is judged and may throw: a refusal by some other device that took over the address says
+     * nothing about the key of the device that was expected there.
+     */
+    fun handshake(psk: ByteArray, onHello: (ServerHello) -> Unit = {}): ServerHello {
         val noise = NoiseInitiator(psk, PROLOGUE)
         val message1 = noise.writeMessage1()
         synchronized(output) {
@@ -28,6 +32,7 @@ class NoiseTransport(input: InputStream, private val output: OutputStream) {
             output.flush()
         }
         val hello = parseServerHello(readFrame())
+        onHello(hello)
         val response = readFrame()
         if (response.isEmpty()) throw ProtocolException("empty handshake response")
         if (response[0] != 0.toByte()) {

@@ -113,6 +113,36 @@ class EspHomeClientTest {
         }
     }
 
+    /**
+     * Regression: the name was only checked after the handshake. Another device that had taken over the expected
+     * device's address refused the key first, and the expected device was marked as needing a new key for good.
+     */
+    @Test
+    fun aRefusalByAnotherDeviceIsNotAWrongKey() {
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+            val device = kotlin.concurrent.thread(isDaemon = true) {
+                server.accept().use { socket ->
+                    val input = java.io.DataInputStream(socket.getInputStream())
+                    // Client hello and the first handshake message.
+                    repeat(2) {
+                        input.readUnsignedByte()
+                        input.readFully(ByteArray(input.readUnsignedShort()))
+                    }
+                    val hello = byteArrayOf(1) + "someone-else\u0000AA:BB:CC:DD:EE:FF\u0000".encodeToByteArray()
+                    val refusal = byteArrayOf(1) + "Handshake MAC failure".encodeToByteArray()
+                    for (payload in listOf(hello, refusal)) {
+                        socket.getOutputStream().write(byteArrayOf(1, 0, payload.size.toByte()) + payload)
+                    }
+                    socket.getOutputStream().flush()
+                }
+            }
+            val client = EspHomeClient("127.0.0.1", psk, "test", server.localPort)
+            val failure = runCatching { runBlocking { withTimeout(TIMEOUT_MS) { client.run("esphome-suitcase") } } }.exceptionOrNull()
+            device.join(TIMEOUT_MS)
+            assertTrue("expected a name mismatch, got $failure", failure is ProtocolException && "someone-else" in failure.message.orEmpty())
+        }
+    }
+
     private companion object {
         const val ARMED = 1
         const val BUZZER = 2

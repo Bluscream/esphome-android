@@ -90,11 +90,14 @@ class EspHomeClient(
                 s.tcpNoDelay = true
             }
             val t = NoiseTransport(s.getInputStream(), s.getOutputStream())
-            val hello = runInterruptible(Dispatchers.IO) { t.handshake(psk) }
-            s.soTimeout = READ_TIMEOUT_MS
-            if (expectedName != null && hello.name.isNotEmpty() && hello.name != expectedName) {
-                throw ProtocolException("found '${hello.name}' at $host, expected '$expectedName'")
+            runInterruptible(Dispatchers.IO) {
+                t.handshake(psk) { hello ->
+                    if (expectedName != null && hello.name.isNotEmpty() && hello.name != expectedName) {
+                        throw ProtocolException("found '${hello.name}' at $host, expected '$expectedName'")
+                    }
+                }
             }
+            s.soTimeout = READ_TIMEOUT_MS
             transport = t
             t.send(MsgType.HELLO_REQUEST, Messages.hello(clientInfo))
             // Same as aioesphomeapi: an empty login, never answered by firmware without a password.
