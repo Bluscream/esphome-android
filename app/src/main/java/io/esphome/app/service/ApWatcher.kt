@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiNetworkSpecifier
 import io.esphome.app.data.AppLog
+import io.esphome.app.data.Repeats
 import io.esphome.app.hotspot.WifiTracker
 import java.net.Inet4Address
 
@@ -42,22 +43,30 @@ class ApWatcher(context: Context) {
     @Volatile private var failed = false
     @Volatile private var since = 0L
 
+    /** The joined network, to take it out of [WifiTracker] again; guarded by this. */
+    private var network: Network? = null
+
+    /**
+     * An access point that is not there is the normal case for a device that is simply switched off, and it is
+     * asked for again every round: only the first such outcome per access point goes to the app's own log.
+     */
+    private val outcomes = Repeats()
+
     @Synchronized
     fun hold(ssid: String, password: String) {
         if (requested == ssid && !unavailable) return
-        if (requested != null) {
-            val why = if (failed) "it ended (not found, refused or lost)" else "it neither joined nor failed within ${STUCK_MS / 1000} s"
-            AppLog.i(TAG, "renewing the request for $requested: $why")
+        requested?.let { old ->
+            // An ended request already said why (lost, not joined); only a stuck one is news here.
+            if (failed) {
+                AppLog.d(TAG, "renewing the request for $old: it ended (not found, refused or lost)")
+            } else {
+                note(old, "stuck", "renewing the request for $old: it neither joined nor failed within ${STUCK_MS / 1000} s")
+            }
         }
         release()
-        val specifier = WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(password).build()
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .setNetworkSpecifier(specifier)
-            .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
+            override fun onAvailable(network: Network) = ifCurrent(this) {
+                outcomes.forget(ssid)
                 AppLog.i(TAG, "Android joined $ssid (network $network)")
             }
 
@@ -65,7 +74,8 @@ class ApWatcher(context: Context) {
                 AppLog.d(TAG, "$ssid capabilities: $caps")
             }
 
-            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = ifCurrent(this) {
+                this@ApWatcher.network = network
                 WifiTracker.addRequested(network, lp)
                 gateway = lp.routes.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress
                     ?: lp.linkAddresses.firstNotNullOfOrNull { la -> (la.address as? Inet4Address)?.let { gatewayGuess(it) } }
@@ -75,38 +85,64 @@ class ApWatcher(context: Context) {
                 )
             }
 
-            override fun onLost(network: Network) {
+            override fun onLost(network: Network) = ifCurrent(this) {
                 WifiTracker.removeRequested(network)
+                this@ApWatcher.network = null
                 gateway = null
                 failed = true
                 AppLog.i(TAG, "lost $ssid")
             }
 
-            override fun onUnavailable() {
+            override fun onUnavailable() = ifCurrent(this) {
                 failed = true
-                AppLog.i(TAG, "$ssid not joined within ${REQUEST_TIMEOUT_MS / 1000} s: not in range, not approved or the password is wrong")
+                note(ssid, "not joined", "$ssid not joined within ${REQUEST_TIMEOUT_MS / 1000} s: not in range, not approved or the password is wrong")
             }
         }
         requested = ssid
         failed = false
         since = System.currentTimeMillis()
         callback = cb
-        AppLog.i(TAG, "requesting $ssid")
+        if (outcomes.known(ssid)) AppLog.d(TAG, "requesting $ssid") else AppLog.i(TAG, "requesting $ssid")
         try {
+            // Built in here: the builder itself throws IllegalArgumentException for a passphrase that is not ASCII.
+            val specifier = WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(password).build()
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .setNetworkSpecifier(specifier)
+                .build()
             cm.requestNetwork(request, cb, REQUEST_TIMEOUT_MS)
         } catch (e: SecurityException) {
-            AppLog.w(TAG, "cannot request $ssid: ${e.message}")
-            failed = true
+            refused(ssid, e)
         } catch (e: IllegalArgumentException) {
-            AppLog.w(TAG, "cannot request $ssid: ${e.message}")
-            failed = true
+            refused(ssid, e)
         }
+    }
+
+    private fun refused(ssid: String, e: RuntimeException) {
+        failed = true
+        note(ssid, "refused: ${e.message}", "cannot request $ssid: ${e.message}")
+    }
+
+    private fun note(ssid: String, outcome: String, text: String) =
+        if (outcomes.isNew(ssid, outcome)) AppLog.i(TAG, text) else AppLog.d(TAG, text)
+
+    /**
+     * Callbacks arrive on Android's connectivity thread. One already under way when its request is released must
+     * not write its access point's state (gateway, failure, tracked network) over that of the request made since.
+     */
+    private fun ifCurrent(cb: ConnectivityManager.NetworkCallback, block: () -> Unit): Unit = synchronized(this) {
+        if (callback === cb) block()
     }
 
     @Synchronized
     fun release() {
         callback?.let { runCatchingUnregister(it) }
         callback = null
+        // No onLost follows an unregistered callback: left in, sockets to the access point's subnet (192.168.4.x,
+        // the same for every device) would keep being bound to a network that no longer exists.
+        network?.let { WifiTracker.removeRequested(it) }
+        network = null
         requested = null
         gateway = null
         failed = false

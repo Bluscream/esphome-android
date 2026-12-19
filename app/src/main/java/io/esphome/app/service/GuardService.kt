@@ -12,6 +12,7 @@ import io.esphome.app.data.AppLog
 import io.esphome.app.data.AlertEngine
 import io.esphome.app.data.Commands
 import io.esphome.app.data.KnownDevice
+import io.esphome.app.data.Repeats
 import io.esphome.app.data.Repository
 import io.esphome.app.discovery.DeviceFinder
 import io.esphome.app.logs.LogBook
@@ -76,6 +77,13 @@ class GuardService : Service() {
      * across a reconnect to report a change that happened while the link was down.
      */
     private val alertEngines = java.util.concurrent.ConcurrentHashMap<String, AlertEngine>()
+
+    /**
+     * Failed session attempts by device and address. An offline device is tried at every Wi-Fi gateway (at home:
+     * the router) each round, which fails the same way each time; logged every time, that alone would push the
+     * device's whole capped log out within half an hour.
+     */
+    private val attempts = Repeats()
 
     override fun onCreate() {
         super.onCreate()
@@ -271,14 +279,20 @@ class GuardService : Service() {
             .filter { (it to EspHomeClient.DEFAULT_PORT) !in busy }
         if (gateways.isEmpty()) return
         val status = GuardState.status.value
-        val offline = (Repository.devices.value.keys - Repository.forgotten.value).filter { !status.online(it) }.sorted().take(MAX_GATEWAY_TRIES)
+        val offline = reachableNames().filter { !status.online(it) }.sorted().take(MAX_GATEWAY_TRIES)
         for (gw in gateways) {
             for (name in offline) {
-                AppLog.i(TAG, "trying the Wi-Fi gateway $gw", device = name)
+                // The session logs its own "connecting to … (Wi-Fi gateway)".
                 connect(name, Found(gw, "Wi-Fi gateway"))
             }
         }
     }
+
+    /**
+     * Devices worth an attempt elsewhere than where they were found. One that needs its key gets no session, so
+     * an attempt would only overwrite the address shown for it with the gateway's.
+     */
+    private fun reachableNames(): Set<String> = Repository.devices.value.keys - Repository.forgotten.value - Repository.needsKey.value
 
     /**
      * Joins the fallback access point of an offline device when one is in range (see [ApWatcher]), one device at a
@@ -290,7 +304,7 @@ class GuardService : Service() {
         try {
             while (true) {
                 val status = GuardState.status.value
-                val names = Repository.devices.value.keys - Repository.forgotten.value
+                val names = reachableNames()
                 val held = apWatcher.requested?.let { ssid -> names.firstOrNull { ApWatcher.ssidFor(it) == ssid } }
                 val gateway = apWatcher.gateway
                 when {
@@ -357,17 +371,27 @@ class GuardService : Service() {
         }
         GuardState.setDevice(DeviceLink(name, Link.CONNECTING, found.host, found.via, "Connecting"))
         val started = System.currentTimeMillis()
-        AppLog.i(TAG, "connecting to ${found.host}:${found.port} (${found.via})", device = name)
+        // This address already failed: say nothing more about it until it connects or fails in another way.
+        val target = "$name@${found.host}:${found.port}"
+        val repeat = attempts.known(target)
+        val connecting = "connecting to ${found.host}:${found.port} (${found.via})"
+        if (repeat) AppLog.d(TAG, "$name: $connecting") else AppLog.i(TAG, connecting, device = name)
         var connected = false
-        val failure = session(name, psk, found) {
+        var stage = "not started"
+        val onStage: (String) -> Unit = {
+            stage = it
+            if (repeat && !connected) AppLog.d("ESPHomeApi", "$name: $it") else AppLog.i("ESPHomeApi", it, device = name)
+        }
+        val failure = session(name, psk, found, onStage) {
             if (!connected) {
                 GuardState.setDevice(DeviceLink(name, Link.CONNECTED, found.host, found.via, "Connected"))
-                AppLog.i(TAG, "connected in ${System.currentTimeMillis() - started} ms", device = name)
+                attempts.forget(target)
+                AppLog.i(TAG, "connected to ${found.host}:${found.port} in ${System.currentTimeMillis() - started} ms", device = name)
             }
             connected = true
             setLink(Link.SEARCHING, summary())
         }
-        if (failure != null) AppLog.i(TAG, "session ended: ${failure.javaClass.simpleName}: ${failure.message}", device = name)
+        if (failure != null) logSessionEnd(name, found, connected, repeat, stage, failure)
         if (GuardState.endedOnPurpose(name)) return true
         when {
             failure is InvalidKeyException -> {
@@ -384,8 +408,22 @@ class GuardService : Service() {
         return false
     }
 
+    /** Logs why a session ended; an attempt that never connected and failed like the one before it only to logcat. */
+    private fun logSessionEnd(name: String, found: Found, connected: Boolean, repeat: Boolean, stage: String, failure: Exception) {
+        val text = "session ended: ${failure.javaClass.simpleName}: ${failure.message}"
+        // Digits are left out of the outcome: the stage names the local port, which differs on every try.
+        val outcome = "${failure.javaClass.simpleName} after ${stage.filterNot(Char::isDigit)}"
+        when {
+            connected -> AppLog.i(TAG, text, device = name)
+            !attempts.isNew("$name@${found.host}:${found.port}", outcome) -> AppLog.d(TAG, "$name: $text")
+            // Its stages were not logged; the last one says how far this attempt got.
+            repeat -> AppLog.i(TAG, "${found.host}:${found.port} (${found.via}) fails differently now, after \"$stage\": ${failure.javaClass.simpleName}: ${failure.message}", device = name)
+            else -> AppLog.i(TAG, text, device = name)
+        }
+    }
+
     /** Runs one session; returns the error that ended it, or null for a clean disconnect. */
-    private suspend fun session(name: String, psk: ByteArray, found: Found, onReady: () -> Unit): Exception? {
+    private suspend fun session(name: String, psk: ByteArray, found: Found, onStage: (String) -> Unit, onReady: () -> Unit): Exception? {
         val host = found.host
         val deviceTag = "ESP/$name".take(MAX_TAG)
         val alerts = alertEngines.getOrPut(name) { AlertEngine() }
@@ -395,7 +433,7 @@ class GuardService : Service() {
             log = { msg ->
                 when {
                     // Connection steps go to the device's own log, so a failure shows how far it got.
-                    msg.startsWith("stage ") -> AppLog.i("ESPHomeApi", msg.removePrefix("stage "), device = name)
+                    msg.startsWith("stage ") -> onStage(msg.removePrefix("stage "))
                     !msg.startsWith("state ") -> Log.d("ESPHomeApi", "$name: $msg")
                 }
             },

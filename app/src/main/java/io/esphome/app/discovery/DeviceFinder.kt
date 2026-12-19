@@ -232,7 +232,7 @@ internal suspend fun probeName(ip: String, port: Int, timeoutMs: Int, quiet: Boo
             val indicator = input.readUnsignedByte()
             if (indicator != 1) {
                 stage = "answered with indicator byte $indicator (not ESPHome's encrypted API: plaintext API or another service)"
-                if (!quiet) io.esphome.app.data.AppLog.i("ESPHomeFinder", "probe $ip:$port: $stage")
+                if (!quiet) probeLog("$ip:$port", stage, "probe $ip:$port: $stage")
                 return@runCatching null
             }
             stage = "reading the server hello"
@@ -241,6 +241,16 @@ internal suspend fun probeName(ip: String, port: Int, timeoutMs: Int, quiet: Boo
         }
     }.onFailure { e ->
         // A sweep hits mostly empty addresses; only failures of real candidates are worth a log line.
-        if (!quiet) io.esphome.app.data.AppLog.i("ESPHomeFinder", "probe $ip:$port failed while $stage: ${e.javaClass.simpleName}: ${e.message}")
-    }.getOrNull()
+        // The message is left out of the outcome: it carries the local port, which differs on every try.
+        if (!quiet) probeLog("$ip:$port", "$stage: ${e.javaClass.simpleName}", "probe $ip:$port failed while $stage: ${e.javaClass.simpleName}: ${e.message}")
+    }.getOrNull()?.also { probeOutcomes.forget("$ip:$port") }
 }
+
+private val probeOutcomes = io.esphome.app.data.Repeats()
+
+/**
+ * Candidates are probed every discovery round, and an offline device's last address or the home router fails the
+ * same way each time: the app's own log gets that once per address, and again only when the outcome changes.
+ */
+private fun probeLog(target: String, outcome: String, text: String) =
+    if (probeOutcomes.isNew(target, outcome)) AppLog.i("ESPHomeFinder", text) else AppLog.d("ESPHomeFinder", text)
