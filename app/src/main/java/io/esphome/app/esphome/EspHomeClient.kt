@@ -20,7 +20,8 @@ import java.net.Socket
 
 /**
  * One native-API session with an ESPHome device over Noise. [run] connects, lists entities, subscribes to states
- * and returns (or throws) when the connection ends. Commands may be sent from any thread while it runs.
+ * and returns (or throws) when the connection ends. Commands may be sent from any thread while it runs. A client
+ * serves one session: after [close] it stays closed.
  */
 class EspHomeClient(
     private val host: String,
@@ -60,7 +61,6 @@ class EspHomeClient(
      * Throws IOException when the link fails; returns normally after [close] or a device-initiated disconnect.
      */
     suspend fun run(expectedName: String?) {
-        closeRequested = false
         try {
             session(expectedName)
         } catch (e: java.io.IOException) {
@@ -73,6 +73,12 @@ class EspHomeClient(
     private suspend fun session(expectedName: String?) = coroutineScope {
         val s = Socket()
         socket = s
+        // close() can come before the socket exists (the client is published before it runs); it must still win,
+        // or the session it was meant to end would connect and live on unnoticed.
+        if (closeRequested) {
+            closeSocket()
+            return@coroutineScope
+        }
         // Blocking socket calls ignore thread interrupts, so cancellation (a settings change, a failed ping) would
         // otherwise wait for the next message or the read timeout. Undispatched: registered before any I/O starts.
         launch(start = CoroutineStart.UNDISPATCHED) {
@@ -131,7 +137,7 @@ class EspHomeClient(
     fun setLight(key: Int, on: Boolean? = null, brightness: Float? = null, rgb: Rgb? = null, effect: String? = null) =
         send(MsgType.LIGHT_COMMAND, Messages.lightCommand(key, on, brightness, rgb, effect))
 
-    /** Ends the session on purpose; a running [run] then returns instead of throwing. */
+    /** Ends the session on purpose; [run] then returns instead of throwing, also when it had not started yet. */
     fun close() {
         closeRequested = true
         closeSocket()

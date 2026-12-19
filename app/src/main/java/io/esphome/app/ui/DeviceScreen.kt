@@ -185,7 +185,7 @@ private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, chan
                 }
                 TextButton(onClick = {
                     // End the live session first, or its next update would write the device straight back.
-                    GuardState.endSession(device.name)
+                    GuardState.forget(device.name)
                     Repository.forget(device.name)
                 }) { Text("Forget this device") }
             }

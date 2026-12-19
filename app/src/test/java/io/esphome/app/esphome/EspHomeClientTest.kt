@@ -143,7 +143,24 @@ class EspHomeClientTest {
         }
     }
 
+    /**
+     * Regression: run() cleared an earlier close(). A session ended on purpose before it had started (a key change
+     * right after a reconnect began) connected anyway and lived on with the old key, unknown to the app.
+     */
+    @Test
+    fun aClientClosedBeforeItRunsNeverConnects() {
+        val accepted = CountDownLatch(1)
+        FakeDevice(psk) { accepted.countDown() }.use { device ->
+            val client = EspHomeClient("127.0.0.1", psk, "test", device.port)
+            client.close()
+            runBlocking { withTimeout(TIMEOUT_MS) { client.run(null) } }
+            assertEquals(false, client.ready.value)
+            assertEquals("the closed client still connected", false, accepted.await(SETTLE_MS, TimeUnit.MILLISECONDS))
+        }
+    }
+
     private companion object {
+        const val SETTLE_MS = 300L
         const val ARMED = 1
         const val BUZZER = 2
         const val SHOCK = 3

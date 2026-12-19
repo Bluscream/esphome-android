@@ -43,15 +43,34 @@ object GuardState {
     /** Devices whose session the app itself is ending (key change, forget): not reported as a lost connection. */
     private val closing: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /**
+     * Publishes the client of [name]'s session that is about to run. A mark left by an earlier session that was
+     * cancelled before it could read it is dropped: it would make this session's end look deliberate and swallow
+     * the report of a lost connection.
+     */
+    @Synchronized
+    fun startSession(name: String, client: EspHomeClient) {
+        closing.remove(name)
+        clients[name] = client
+    }
+
     /** Ends [name]'s live session on purpose. The service reconnects at once if the device is still known. */
+    @Synchronized
     fun endSession(name: String) {
+        val client = clients.remove(name) ?: return
         closing += name
-        val client = clients.remove(name)
-        if (client == null) closing.remove(name) else client.close()
+        client.close()
     }
 
     /** True once for a session ended through [endSession]. */
+    @Synchronized
     fun endedOnPurpose(name: String): Boolean = closing.remove(name)
+
+    /** Ends [name]'s session and drops its link, which would otherwise keep counting a forgotten device as online. */
+    fun forget(name: String) {
+        endSession(name)
+        update { it.copy(devices = it.devices - name) }
+    }
 
     fun update(change: (Status) -> Status) = _status.update(change)
 

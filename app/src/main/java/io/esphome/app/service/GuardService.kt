@@ -322,7 +322,7 @@ class GuardService : Service() {
                 alerts.update(rules, entities, states, reported).forEach { notifier.alert(it) }
             },
         )
-        GuardState.clients[name] = client
+        GuardState.startSession(name, client)
         return try {
             coroutineScope {
                 var recorded = false
