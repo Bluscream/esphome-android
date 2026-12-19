@@ -10,6 +10,7 @@ import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,6 +37,7 @@ fun SettingsTab(config: Config, settings: AppSettings, queue: List<PendingComman
     val scope = rememberCoroutineScope()
     ConnectionSettings(config) { updated -> scope.launch { settings.save(updated) } }
     QueueSection(queue, devices)
+    ForgottenSection()
     Section("App") {
         LabeledSwitch("Show Logs tab", config.logsTab) { on -> scope.launch { settings.save(config.copy(logsTab = on)) } }
         BatteryButton()
@@ -90,6 +92,22 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
             if (saved) Text("Saved", style = MaterialTheme.typography.bodySmall)
         }
         problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/** Devices the user forgot; discovery leaves them alone until they are allowed back here. */
+@Composable
+private fun ForgottenSection() {
+    val forgotten by Repository.forgotten.collectAsState()
+    if (forgotten.isEmpty()) return
+    Section("Forgotten devices") {
+        Text("Not searched for or connected to. Allow one back and it is found again on the next search.", style = MaterialTheme.typography.bodySmall)
+        forgotten.sorted().forEach { name ->
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f))
+                OutlinedButton(onClick = { Repository.unforget(name) }) { Text("Allow again") }
+            }
+        }
     }
 }
 

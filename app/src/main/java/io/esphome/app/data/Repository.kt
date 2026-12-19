@@ -1,7 +1,6 @@
 package io.esphome.app.data
 
 import android.content.Context
-import android.util.Log
 import io.esphome.app.esphome.DeviceInfo
 import io.esphome.app.esphome.EntityInfo
 import io.esphome.app.esphome.EntityState
@@ -82,13 +81,13 @@ object Repository {
         plain?.keys()?.forEach { k -> loaded.putIfAbsent(k, plain.getString(k)) }
         _keys.value = loaded
         unreadableKeys = failed.take(MAX_UNREADABLE)
-        if (failed.isNotEmpty()) Log.w(TAG, "${failed.size} sealed key set(s) could not be opened; kept for a later start")
+        if (failed.isNotEmpty()) AppLog.w(TAG, "${failed.size} sealed key set(s) could not be opened; kept for a later start")
         _needsKey.value = keys?.optJSONArray("needsKey")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
         defaultKeyTag = keys?.optString("defaultKeyTag").orEmpty()
         // Rewrite after migrating plain keys, or once a kept blob opened again (it is merged and dropped).
         val keptBlobs = blobs.size - (if (sealed.isNotEmpty()) 1 else 0)
         if (plain != null && sealed.isEmpty() || keptBlobs > 0 && failed.size < blobs.size) saveKeys()
-        Log.i(TAG, "loaded ${_devices.value.size} devices, ${_queue.value.size} queued commands")
+        AppLog.i(TAG, "loaded ${_devices.value.size} devices, ${_queue.value.size} queued commands")
     }
 
     /** A live session told us who the device is. */
@@ -159,7 +158,7 @@ object Repository {
     fun enqueue(cmd: PendingCommand) {
         _queue.update { QueueLogic.enqueue(it, cmd) }
         saveQueue()
-        Log.i(TAG, "queued $cmd")
+        AppLog.i(TAG, "queued $cmd")
     }
 
     fun remove(cmd: PendingCommand) {
@@ -232,7 +231,7 @@ object Repository {
         val sealed = SecretBox.seal(org.json.JSONObject(_keys.value).toString())
         if (sealed == null) {
             // The keys stay in memory and the file as it was: never written in plain text instead.
-            Log.w(TAG, "the Keystore is unavailable, device keys not saved")
+            AppLog.w(TAG, "the Keystore is unavailable, device keys not saved")
             return@write null
         }
         org.json.JSONObject()
@@ -260,7 +259,7 @@ object Repository {
     private fun read(file: File): String = try {
         if (file.exists()) file.readText() else "[]"
     } catch (e: IOException) {
-        Log.w(TAG, "cannot read ${file.name}", e)
+        AppLog.w(TAG, "cannot read ${file.name}", e)
         "[]"
     }
 
@@ -276,9 +275,9 @@ object Repository {
             val text = json() ?: return
             val tmp = File(d, "$name.tmp")
             tmp.writeText(text)
-            if (!tmp.renameTo(File(d, name))) Log.w(TAG, "cannot replace $name")
+            if (!tmp.renameTo(File(d, name))) AppLog.w(TAG, "cannot replace $name")
         } catch (e: IOException) {
-            Log.w(TAG, "cannot write $name", e)
+            AppLog.w(TAG, "cannot write $name", e)
         }
     }
 

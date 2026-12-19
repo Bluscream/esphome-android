@@ -1,6 +1,5 @@
 package io.esphome.app.data
 
-import android.util.Log
 import io.esphome.app.esphome.EspHomeClient
 import io.esphome.app.esphome.Rgb
 import io.esphome.app.service.GuardState
@@ -70,7 +69,7 @@ object Commands {
                 break
             }
         }
-        if (pending.isNotEmpty()) Log.i(TAG, "flushed $sent/${pending.size} queued commands to $device")
+        if (pending.isNotEmpty()) AppLog.i(TAG, "flushed $sent/${pending.size} queued commands to $device")
         return sent
     }
 
@@ -84,7 +83,7 @@ object Commands {
         val entity = client.entities.value.values.firstOrNull { it.objectId == cmd.objectId }
         if (entity == null) {
             // The firmware no longer has it; drop rather than retry forever.
-            Log.w(TAG, "dropping $cmd: no such entity on ${cmd.device}")
+            AppLog.w(TAG, "dropping $cmd: no such entity on ${cmd.device}")
             return true
         }
         return try {
@@ -94,17 +93,17 @@ object Commands {
                 is PendingCommand.SetLight -> client.setLight(entity.key, cmd.on, cmd.brightness, cmd.rgb, cmd.effect)
                 is PendingCommand.Generic -> client.command(entity, cmd.action, cmd.args)
             }
-            Log.d(TAG, "sent $cmd")
+            AppLog.d(TAG, "sent $cmd")
             true
         } catch (e: IOException) {
-            Log.w(TAG, "send failed, queueing $cmd", e)
+            AppLog.w(TAG, "send failed, queueing $cmd", e)
             false
         } catch (e: IllegalArgumentException) {
             // Stale or impossible action for this entity type (e.g. firmware changed): drop it, never retry.
-            Log.w(TAG, "dropping $cmd: ${e.message}")
+            AppLog.w(TAG, "dropping $cmd: ${e.message}")
             true
         } catch (e: IllegalStateException) {
-            Log.w(TAG, "not connected, queueing $cmd", e)
+            AppLog.w(TAG, "not connected, queueing $cmd", e)
             false
         }
     }

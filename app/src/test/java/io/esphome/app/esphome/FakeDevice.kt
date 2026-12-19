@@ -23,9 +23,13 @@ internal class FakeDevice(
         }
 
         /** Blocks for the next message from the client and returns its type. */
-        fun receive(): Int {
+        fun receive(): Int = receiveMessage().first
+
+        /** Blocks for the next message from the client: its type and payload. */
+        fun receiveMessage(): Pair<Int, ByteArray> {
             val plain = rx.decrypt(ByteArray(0), readFrame(input))
-            return ((plain[0].toInt() and 0xFF) shl 8) or (plain[1].toInt() and 0xFF)
+            val type = ((plain[0].toInt() and 0xFF) shl 8) or (plain[1].toInt() and 0xFF)
+            return type to plain.copyOfRange(HEADER, plain.size)
         }
     }
 
@@ -57,6 +61,7 @@ internal class FakeDevice(
 
     private companion object {
         const val JOIN_MS = 2_000L
+        const val HEADER = 4
 
         fun readFrame(input: DataInputStream): ByteArray {
             input.readUnsignedByte()

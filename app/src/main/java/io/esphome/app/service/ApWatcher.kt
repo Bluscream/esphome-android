@@ -31,9 +31,16 @@ class ApWatcher(context: Context) {
     @Volatile var gateway: String? = null
         private set
 
-    /** The last request ended without finding the access point (out of range, refused, wrong password). */
-    @Volatile var unavailable = false
-        private set
+    /**
+     * The request needs renewing: it ended without finding the access point (out of range, refused, wrong
+     * password), the joined network was lost (Android does not rejoin a specifier network by itself), or it has
+     * neither joined nor failed for longer than the request's own timeout.
+     */
+    val unavailable: Boolean
+        get() = failed || requested != null && gateway == null && System.currentTimeMillis() - since > STUCK_MS
+
+    @Volatile private var failed = false
+    @Volatile private var since = 0L
 
     @Synchronized
     fun hold(ssid: String, password: String) {
@@ -56,24 +63,27 @@ class ApWatcher(context: Context) {
             override fun onLost(network: Network) {
                 WifiTracker.removeRequested(network)
                 gateway = null
-                Log.i(TAG, "left $ssid")
+                failed = true
+                Log.i(TAG, "lost $ssid")
             }
 
             override fun onUnavailable() {
-                unavailable = true
+                failed = true
             }
         }
         requested = ssid
-        unavailable = false
+        failed = false
+        since = System.currentTimeMillis()
         callback = cb
+        Log.i(TAG, "requesting $ssid")
         try {
             cm.requestNetwork(request, cb, REQUEST_TIMEOUT_MS)
         } catch (e: SecurityException) {
             Log.w(TAG, "cannot request $ssid: ${e.message}")
-            unavailable = true
+            failed = true
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "cannot request $ssid: ${e.message}")
-            unavailable = true
+            failed = true
         }
     }
 
@@ -83,7 +93,7 @@ class ApWatcher(context: Context) {
         callback = null
         requested = null
         gateway = null
-        unavailable = false
+        failed = false
     }
 
     private fun runCatchingUnregister(cb: ConnectivityManager.NetworkCallback) {
@@ -103,6 +113,7 @@ class ApWatcher(context: Context) {
     companion object {
         private const val TAG = "ESPHomeAp"
         private const val REQUEST_TIMEOUT_MS = 30_000
+        private const val STUCK_MS = REQUEST_TIMEOUT_MS + 15_000L
 
         /** ESPHome's default AP SSID is the node name, cut to Wi-Fi's 32 bytes. */
         fun ssidFor(deviceName: String): String = deviceName.take(MAX_SSID)
