@@ -29,6 +29,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.esphome.app.data.KnownDevice
 import io.esphome.app.data.OtaJob
+import io.esphome.app.data.FirmwareCheck
+import io.esphome.app.data.Repository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 import io.esphome.app.esphome.EspOta
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -37,6 +43,7 @@ import java.io.IOException
 @Composable
 fun FirmwareUpdate(device: KnownDevice, online: Boolean, defaultPassword: String) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var file by remember { mutableStateOf<Uri?>(null) }
     var fileName by remember { mutableStateOf("") }
     var port by remember(device.model) { mutableStateOf(defaultPort(device.model).toString()) }
@@ -69,6 +76,7 @@ fun FirmwareUpdate(device: KnownDevice, online: Boolean, defaultPassword: String
         val job by OtaJob.state.collectAsState()
         val mine = job?.takeIf { it.device == device.name }
         var confirmCancel by remember { mutableStateOf(false) }
+        var mismatch by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
         Button(
             enabled = uri != null && job?.running != true,
             onClick = {
@@ -80,9 +88,41 @@ fun FirmwareUpdate(device: KnownDevice, online: Boolean, defaultPassword: String
                 }
                 result = null
                 val ota = EspOta(device.lastIp, password.text.toString().ifBlank { null }, target)
-                OtaJob.start(context, device.name, device.title, ota) { readFirmware(context, uri) }
+                scope.launch {
+                    val bytes = try {
+                        withContext(Dispatchers.IO) { readFirmware(context, uri) }
+                    } catch (e: IOException) {
+                        result = "Cannot read the file: ${e.message}"
+                        return@launch
+                    } catch (_: SecurityException) {
+                        result = "The file can no longer be read; choose it again."
+                        return@launch
+                    }
+                    val upload: () -> Unit = { OtaJob.start(context, device.name, device.title, ota) { bytes } }
+                    when (val v = FirmwareCheck.check(bytes, device.name, Repository.devices.value.keys)) {
+                        FirmwareCheck.Verdict.Match -> upload()
+                        is FirmwareCheck.Verdict.Other -> mismatch = "This firmware is for ${v.name}, not ${device.name}. " +
+                            "Installing it turns this board into ${v.name}." to upload
+                        FirmwareCheck.Verdict.Unknown -> mismatch = "The file does not name ${device.name} (it may be " +
+                            "compressed or not an ESPHome firmware), so it cannot be checked." to upload
+                    }
+                }
             },
         ) { Text("Upload") }
+        mismatch?.let { (text, upload) ->
+            AlertDialog(
+                onDismissRequest = { mismatch = null },
+                title = { Text("Wrong firmware?") },
+                text = { Text(text) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        mismatch = null
+                        upload()
+                    }) { Text("Upload anyway") }
+                },
+                dismissButton = { TextButton(onClick = { mismatch = null }) { Text("Cancel") } },
+            )
+        }
         if (mine?.running == true) {
             LinearProgressIndicator(progress = { mine.progress }, modifier = Modifier.fillMaxWidth())
             OutlinedButton(onClick = { confirmCancel = true }) { Text("Cancel update") }
