@@ -305,15 +305,20 @@ class GuardService : Service() {
             while (true) {
                 val status = GuardState.status.value
                 val names = reachableNames()
+                val wanted = GuardState.joinAp.value?.takeIf { it in names && !status.online(it) }
                 val held = apWatcher.requested?.let { ssid -> names.firstOrNull { ApWatcher.ssidFor(it) == ssid } }
                 val gateway = apWatcher.gateway
+                if (held != null && held == wanted && (gateway != null || apWatcher.unavailable)) GuardState.joinAp.value = null
                 when {
                     // On its access point: (re)connect there whenever the session is down.
                     held != null && gateway != null -> if (!status.online(held)) connect(held, Found(gateway, "device access point"))
+                    // Asked for by the user: request it now, approved or not (Android then asks once).
+                    wanted != null && held != wanted -> apWatcher.hold(ApWatcher.ssidFor(wanted), config.apPassword)
                     // Still searching for this one.
                     held != null && !apWatcher.unavailable && !status.online(held) -> Unit
                     else -> {
-                        val offline = names.filter { !status.online(it) }.sorted()
+                        // Only access points approved before: any other request pops Android's dialog every round.
+                        val offline = names.filter { !status.online(it) && apWatcher.approved(ApWatcher.ssidFor(it)) }.sorted()
                         if (offline.isEmpty()) apWatcher.release() else apWatcher.hold(ApWatcher.ssidFor(offline[turn++ % offline.size]), config.apPassword)
                     }
                 }

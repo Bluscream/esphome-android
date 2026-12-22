@@ -37,6 +37,12 @@ object GuardState {
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
 
+    /**
+     * A device whose access point the user asked to join (Device screen): requested even though Android has not
+     * approved it for the app yet, which shows Android's approval dialog. Cleared once joined or given up.
+     */
+    val joinAp = MutableStateFlow<String?>(null)
+
     /** Live sessions by device name, for sending commands from the UI. */
     val clients: MutableMap<String, EspHomeClient> = java.util.concurrent.ConcurrentHashMap()
 

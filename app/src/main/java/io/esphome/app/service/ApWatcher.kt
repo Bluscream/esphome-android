@@ -7,6 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiNetworkSpecifier
+import androidx.core.content.edit
 import io.esphome.app.data.AppLog
 import io.esphome.app.data.Repeats
 import io.esphome.app.hotspot.WifiTracker
@@ -22,6 +23,19 @@ import java.net.Inet4Address
  */
 class ApWatcher(context: Context) {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * Access points Android has joined for the app before, so the user approved them. Only these are asked for in
+     * the background: for any other one Android shows its "searching for device" dialog on every request, over
+     * whatever app is open, which must only happen when the user asked for it ([GuardState.joinAp]).
+     */
+    fun approved(ssid: String): Boolean = ssid in prefs.getStringSet(KEY_APPROVED, emptySet()).orEmpty()
+
+    private fun markApproved(ssid: String) {
+        val set = prefs.getStringSet(KEY_APPROVED, emptySet()).orEmpty()
+        if (ssid !in set) prefs.edit { putStringSet(KEY_APPROVED, set + ssid) }
+    }
     private var callback: ConnectivityManager.NetworkCallback? = null
 
     /** The SSID currently requested, or null. */
@@ -67,6 +81,7 @@ class ApWatcher(context: Context) {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = ifCurrent(this) {
                 outcomes.forget(ssid)
+                markApproved(ssid)
                 AppLog.i(TAG, "Android joined $ssid (network $network)")
             }
 
@@ -169,6 +184,8 @@ class ApWatcher(context: Context) {
 
     companion object {
         private const val TAG = "ESPHomeAp"
+        private const val PREFS = "ap_watcher"
+        private const val KEY_APPROVED = "approved"
         private const val REQUEST_TIMEOUT_MS = 30_000
         private const val STUCK_MS = REQUEST_TIMEOUT_MS + 15_000L
 

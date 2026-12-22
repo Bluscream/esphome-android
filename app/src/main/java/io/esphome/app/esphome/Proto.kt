@@ -37,6 +37,14 @@ class ProtoWriter {
         }
     }
 
+    /** An embedded message; always written, even when empty (an empty string argument is still an argument). */
+    fun message(field: Int, inner: ProtoWriter): ProtoWriter = apply {
+        val bytes = inner.toByteArray()
+        tag(field, WIRE_LEN)
+        rawVarint(bytes.size.toLong())
+        out.write(bytes)
+    }
+
     fun toByteArray(): ByteArray = out.toByteArray()
 
     private fun tag(field: Int, wire: Int) = rawVarint(((field shl 3) or wire).toLong())
@@ -106,6 +114,7 @@ class ProtoFields(bytes: ByteArray) {
     fun fixed32(field: Int): Int = fixed32s[field] ?: 0
     fun float(field: Int): Float = Float.fromBits(fixed32(field))
     fun string(field: Int): String = lengths[field]?.lastOrNull()?.decodeToString() ?: ""
+    fun bytesList(field: Int): List<ByteArray> = lengths[field].orEmpty()
     fun strings(field: Int): List<String> = lengths[field]?.map { it.decodeToString() } ?: emptyList()
 
     /**

@@ -12,10 +12,11 @@ data class WebLogin(val user: String = "", val password: String = "") {
     /** Not data-class toString: the password must never reach a log line. */
     override fun toString(): String = "WebLogin(user=$user, password=${if (password.isEmpty()) "none" else "set"})"
 
-    private companion object {
-        const val HTTP_PORT = 80
-        const val UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    companion object {
+        private const val HTTP_PORT = 80
+        private const val UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 
+        /** RFC 3986 percent-encoding of everything but unreserved characters (UTF-8). */
         fun encode(s: String): String = buildString {
             for (b in s.encodeToByteArray()) {
                 val c = (b.toInt() and 0xFF).toChar()

@@ -61,6 +61,7 @@ import io.esphome.app.data.Commands
 import io.esphome.app.data.KnownDevice
 import io.esphome.app.data.PendingCommand
 import io.esphome.app.data.Repository
+import io.esphome.app.data.WifiMove
 import io.esphome.app.esphome.EntityInfo
 import io.esphome.app.esphome.EntityKind
 import io.esphome.app.esphome.EntityState
@@ -132,6 +133,11 @@ private fun reconnect(device: String) {
 private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web: WebLogin, changeKey: () -> Unit) {
     val context = LocalContext.current
     var details by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf<WifiMove.Route?>(null) }
+    val status by GuardState.status.collectAsState()
+    val joining by GuardState.joinAp.collectAsState()
+    val route = remember(status, online) { WifiMove.route(device.name) }
+    moving?.let { r -> WifiMoveDialog(device.name, r, web) { moving = null } }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -163,7 +169,14 @@ private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web:
                         }
                     }) { Text("Web interface") }
                 }
+                if (route != null) OutlinedButton(onClick = { moving = route }) { Text("Move Wi-Fi…") }
                 TextButton(onClick = { details = !details }) { Text(if (details) "Less" else "Details") }
+            }
+            if (!online && route == null) {
+                // Android asks once to allow it; after that the app joins it by itself whenever the device is offline.
+                TextButton(enabled = joining != device.name, onClick = { GuardState.joinAp.value = device.name }) {
+                    Text(if (joining == device.name) "Looking for its access point…" else "Join its access point")
+                }
             }
             if (details) {
                 InfoRow("ESPHome name", device.name)

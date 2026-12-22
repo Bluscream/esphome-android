@@ -30,6 +30,8 @@ object MsgType {
     const val LIGHT_COMMAND = 32
     const val GET_TIME_REQUEST = 36
     const val GET_TIME_RESPONSE = 37
+    const val LIST_SERVICES = 41
+    const val EXECUTE_SERVICE = 42
     const val LIST_BUTTON = 61
     const val BUTTON_COMMAND = 62
 }
@@ -96,6 +98,12 @@ data class DeviceInfo(
     val webPort: Int = 0,
 )
 
+/** A user-defined action (`api: actions:`): called by name, arguments in the declared order. */
+data class ServiceInfo(val key: Int, val name: String, val args: List<ServiceArg>)
+
+/** One action argument; [type] is ESPHome's ServiceArgType (3 = string). */
+data class ServiceArg(val name: String, val type: Int)
+
 /** RGB colour with channels in 0..1, as the native API expects. */
 data class Rgb(val red: Float, val green: Float, val blue: Float)
 
@@ -122,6 +130,26 @@ object Messages {
     }
 
     /** LogLevel: 1 error, 2 warn, 3 info, 4 config, 5 debug. */
+    fun service(bytes: ByteArray): ServiceInfo {
+        val f = ProtoFields(bytes)
+        val args = f.bytesList(3).map { ProtoFields(it).let { a -> ServiceArg(a.string(1), a.uint(2).toInt()) } }
+        return ServiceInfo(f.fixed32(2), f.string(1), args)
+    }
+
+    /**
+     * Runs [service] with [values] by argument name. Only string arguments are supported (all the app needs);
+     * every declared argument must be given, as the firmware requires.
+     */
+    fun executeService(service: ServiceInfo, values: Map<String, String>): ByteArray {
+        val w = ProtoWriter().fixed32(1, service.key)
+        for (arg in service.args) {
+            require(arg.type == SERVICE_ARG_STRING) { "argument '${arg.name}' of ${service.name} is not a string" }
+            val value = requireNotNull(values[arg.name]) { "no value for argument '${arg.name}' of ${service.name}" }
+            w.message(2, ProtoWriter().string(4, value))
+        }
+        return w.toByteArray()
+    }
+
     fun subscribeLogs(level: Int): ByteArray = ProtoWriter().uint(1, level.toLong()).toByteArray()
 
     /** Decodes a SubscribeLogsResponse into (level, text without ANSI colour codes). */
@@ -205,5 +233,6 @@ object Messages {
     }
 
     private const val API_MINOR = 14L
+    const val SERVICE_ARG_STRING = 3
     private const val MAX_DECIMALS = 6
 }

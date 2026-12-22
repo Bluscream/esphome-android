@@ -43,10 +43,14 @@ class EspHomeClient(
     private val _entities = MutableStateFlow<Map<Int, EntityInfo>>(emptyMap())
     private val _states = MutableStateFlow<Map<Int, EntityState>>(emptyMap())
     private val _ready = MutableStateFlow(false)
+    private val _services = MutableStateFlow<Map<String, ServiceInfo>>(emptyMap())
 
     val device: StateFlow<DeviceInfo?> = _device.asStateFlow()
     val entities: StateFlow<Map<Int, EntityInfo>> = _entities.asStateFlow()
     val states: StateFlow<Map<Int, EntityState>> = _states.asStateFlow()
+
+    /** User-defined actions (`api: actions:`) by name. */
+    val services: StateFlow<Map<String, ServiceInfo>> = _services.asStateFlow()
 
     /** True once entities are listed and states are subscribed. */
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
@@ -146,6 +150,15 @@ class EspHomeClient(
         send(type, payload)
     }
 
+    /** Runs the user-defined action [name]; IllegalArgumentException if the device has none by that name. */
+    fun execute(name: String, args: Map<String, String>) {
+        val service = _services.value[name] ?: throw IllegalArgumentException("the device has no action '$name'")
+        // Through the transport directly: send() logs, and these arguments can be secrets (a Wi-Fi password).
+        val t = transport ?: throw IllegalStateException("not connected")
+        log?.invoke("execute action $name (${args.keys})")
+        t.send(MsgType.EXECUTE_SERVICE, Messages.executeService(service, args))
+    }
+
     fun pressButton(key: Int) = send(MsgType.BUTTON_COMMAND, Messages.buttonCommand(key))
 
     fun setLight(key: Int, on: Boolean? = null, brightness: Float? = null, rgb: Rgb? = null, effect: String? = null) =
@@ -180,6 +193,7 @@ class EspHomeClient(
             when (type) {
                 MsgType.HELLO_RESPONSE, MsgType.PING_RESPONSE -> Unit
                 MsgType.DEVICE_INFO_RESPONSE -> _device.value = Messages.deviceInfo(data)
+                MsgType.LIST_SERVICES -> Messages.service(data).let { sv -> _services.update { it + (sv.name to sv) } }
                 MsgType.LIST_ENTITIES_DONE -> {
                     stage("entities listed (${_entities.value.size}), subscribing")
                     t.send(MsgType.SUBSCRIBE_STATES, ByteArray(0))
