@@ -289,7 +289,7 @@ internal fun isUptime(e: EntityInfo): Boolean =
  * last value counted on, which the header's "Offline" already qualifies.
  */
 @Composable
-private fun liveUptime(state: EntityState.Sensor): String {
+internal fun liveUptime(state: EntityState.Sensor): String {
     if (state.missing || state.value.isNaN()) return "—"
     val received = remember(state) { System.currentTimeMillis() }
     var now by remember { mutableStateOf(received) }

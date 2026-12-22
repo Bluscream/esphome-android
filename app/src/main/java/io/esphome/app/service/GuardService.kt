@@ -444,7 +444,7 @@ class GuardService : Service() {
             },
             deviceLog = { level, text ->
                 Log.println(logPriority(level), deviceTag, text)
-                LogBook.add(name, "esp $text")
+                LogBook.add(name, "device: $text")
             },
             // Straight from the reader, not through the conflated flows below: a pulse shorter than one pass of the
             // mirror would otherwise never reach the alert engine.

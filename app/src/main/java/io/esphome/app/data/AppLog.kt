@@ -19,7 +19,13 @@ object AppLog {
         if (priority >= Log.INFO) {
             val level = if (priority >= Log.WARN) "W" else "I"
             val detail = error?.let { " (${it.javaClass.simpleName}: ${it.message})" }.orEmpty()
-            LogBook.add(device ?: LogBook.CORE, "$level $tag: $message$detail")
+            // A device's own log tells only the source apart (the app vs. lines the device sent, see
+            // GuardService); the core log keeps level and tag, as every line there is the app's.
+            if (device == null) {
+                LogBook.add(LogBook.CORE, "$level $tag: $message$detail")
+            } else {
+                LogBook.add(device, "app${if (level == "W") " (warning)" else ""}: $message$detail")
+            }
         }
     }
 

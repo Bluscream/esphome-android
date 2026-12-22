@@ -68,7 +68,7 @@ fun EntitySheet(device: KnownDevice, e: EntityInfo, online: Boolean, pending: Li
                 // Multi-line or long values (device info, version strings): all of it, selectable for copying.
                 SelectionContainer { Text(text, style = MaterialTheme.typography.bodyLarge) }
             } else {
-                Text(formatState(e, state), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light)
+                Text(if (state is EntityState.Sensor && isUptime(e)) liveUptime(state) else formatState(e, state), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light)
             }
             if (pending.any { it.objectId == e.objectId }) {
                 Text("A change is queued for when the device is back.", color = MaterialTheme.colorScheme.tertiary)

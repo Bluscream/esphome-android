@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.sp
 import io.esphome.app.logs.LogBook
 
 /**
- * This device's log, newest first: what the app did with it plus what it logged over the API (`esp` lines, INFO and
+ * This device's log, newest first: what the app did with it (`app:` lines) plus what it logged over the API (`device:` lines, INFO and
  * up). Kept by the app (see [LogBook]), so it survives restarts and does not depend on logcat.
  */
 @Composable
