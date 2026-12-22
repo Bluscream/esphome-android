@@ -17,6 +17,16 @@ ESPHome client.
 > **Unofficial.** Not affiliated with or endorsed by the ESPHome project or the Open Home Foundation.
 > The ESPHome logo is theirs and is used here only to show what the app works with.
 
+<details open>
+<summary><b>Screenshots</b></summary>
+
+| Overview | Device page | Entity sheet | Device drawer |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/overview.png" width="200"> | <img src="docs/screenshots/device.png" width="200"> | <img src="docs/screenshots/entity.png" width="200"> | <img src="docs/screenshots/drawer.png" width="200"> |
+| Every device in reach, kept connected by the background service | Controls and sensors, Home-Assistant style | Tap an entity to control it (here a light: on/off, brightness, colour) | All devices, settings and logs |
+
+</details>
+
 ## Install
 
 1. Download `esphome-android-<version>.apk` from the [latest release](https://github.com/Bluscream/esphome-android/releases/latest).
