@@ -248,6 +248,8 @@ class GuardService : Service() {
             for (name in GuardState.reconnects) {
                 AppLog.i(TAG, "reconnect asked for", device = name)
                 GuardState.endSession(name)
+                // A session still retrying on its own schedule would otherwise keep the slot and swallow the attempt.
+                synchronized(sessions) { sessions[name]?.takeIf { GuardState.status.value.online(name).not() }?.cancel() }
                 Repository.devices.value[name]?.takeIf { it.lastIp.isNotBlank() }?.let { d ->
                     connect(name, Found(d.lastIp, d.foundVia.ifBlank { "last address" }, d.port))
                 }
