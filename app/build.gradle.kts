@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -19,6 +21,21 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Release key from keystore.properties (storeFile, storePassword, keyAlias, keyPassword), kept out of git.
+    // Its location: the KEYSTORE_PROPERTIES environment variable, else keystore.properties in the project root.
+    val keyProps = file(System.getenv("KEYSTORE_PROPERTIES") ?: rootProject.file("keystore.properties").path)
+    signingConfigs {
+        if (keyProps.isFile) {
+            val p = Properties().apply { keyProps.inputStream().use { load(it) } }
+            create("release") {
+                storeFile = file(p.getProperty("storeFile"))
+                storePassword = p.getProperty("storePassword")
+                keyAlias = p.getProperty("keyAlias")
+                keyPassword = p.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // Its own app id: on-device tests install and uninstall the debug build without touching the
@@ -29,8 +46,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signed with the debug key until a release key exists; the app is sideloaded.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without a release key (a fork, a CI checkout) the build is signed with the debug key.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

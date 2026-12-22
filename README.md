@@ -1,10 +1,34 @@
-# ESPHome for Android
+<p align="center">
+  <img src="docs/banner.png" alt="ESPHome for Android" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Bluscream/esphome-android/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Bluscream/esphome-android?logo=android&color=18BCF2"></a>
+  <a href="https://github.com/Bluscream/esphome-android/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Bluscream/esphome-android/total?color=18BCF2"></a>
+  <img alt="Android 11+" src="https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white">
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/Bluscream/esphome-android"></a>
+</p>
 
 An Android app that talks to ESPHome devices directly over the ESPHome native API — no Home Assistant needed.
 It started as a "suitcase guard" (an ESP in a bag that raises an alarm on the phone) and grew into a general
 ESPHome client.
 
-> Unofficial. Not affiliated with or endorsed by the ESPHome project or the Open Home Foundation.
+> **Unofficial.** Not affiliated with or endorsed by the ESPHome project or the Open Home Foundation.
+> The ESPHome logo is theirs and is used here only to show what the app works with.
+
+## Install
+
+1. Download `esphome-android-<version>.apk` from the [latest release](https://github.com/Bluscream/esphome-android/releases/latest).
+2. Open it on the phone and allow installing from that source.
+
+Releases are signed with the project's own key. SHA-256 certificate fingerprint:
+
+```
+85:0C:57:5E:03:06:9F:CA:62:9D:5A:A9:6B:6C:24:8B:4A:9D:16:A1:D9:B2:13:7B:6A:EC:1A:4A:15:3B:4B:C8
+```
+
+Requires Android 11 (API 30) or newer.
 
 ## Features
 
@@ -23,17 +47,18 @@ ESPHome client.
 - Per-device API keys are encrypted with an Android Keystore key; secrets and password-mode text values
   are kept out of logs.
 
-Requires Android 11 (API 30) or newer.
-
 ## Build
 
 ```sh
-scripts/build.sh          # unit tests, lint (warnings are errors), debug + release APKs
+scripts/build.sh                      # unit tests, lint (warnings are errors), debug + release APKs
 scripts/device-test.sh <adb-serial>   # instrumented tests on a connected device
 ```
 
 `build.sh` expects JDK 21 and the Android SDK; on the author's machine it re-runs itself inside a
 `build-box` distrobox, so adjust `jdk=` or run `./gradlew assembleDebug` directly.
+
+Release signing reads `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) from the
+project root, or from the path in `KEYSTORE_PROPERTIES`. Without it, release builds are signed with the debug key.
 
 ## Provisioning by adb
 
