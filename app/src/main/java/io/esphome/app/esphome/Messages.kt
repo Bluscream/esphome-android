@@ -137,18 +137,28 @@ object Messages {
     }
 
     /**
-     * Runs [service] with [values] by argument name. Only string arguments are supported (all the app needs);
-     * every declared argument must be given, as the firmware requires.
+     * Runs [service] with [values] by argument name, as text (bool "true"/"false", numbers as written). Every
+     * declared argument must be given, as the firmware requires; array arguments are not supported.
      */
     fun executeService(service: ServiceInfo, values: Map<String, String>): ByteArray {
         val w = ProtoWriter().fixed32(1, service.key)
         for (arg in service.args) {
-            require(arg.type == SERVICE_ARG_STRING) { "argument '${arg.name}' of ${service.name} is not a string" }
             val value = requireNotNull(values[arg.name]) { "no value for argument '${arg.name}' of ${service.name}" }
-            w.message(2, ProtoWriter().string(4, value))
+            fun bad(): Nothing = throw IllegalArgumentException("'$value' is not valid for ${arg.name}")
+            val a = ProtoWriter()
+            when (arg.type) {
+                SERVICE_ARG_BOOL -> a.bool(1, value.toBooleanStrictOrNull() ?: bad())
+                SERVICE_ARG_INT -> (value.trim().toIntOrNull() ?: bad()).let { a.uint(5, zigzag(it)) }
+                SERVICE_ARG_FLOAT -> a.float(3, value.trim().toFloatOrNull() ?: bad())
+                SERVICE_ARG_STRING -> a.string(4, value)
+                else -> throw IllegalArgumentException("argument '${arg.name}' of ${service.name} is a list, not supported")
+            }
+            w.message(2, a)
         }
         return w.toByteArray()
     }
+
+    private fun zigzag(v: Int): Long = ((v shl 1) xor (v shr 31)).toLong() and 0xFFFFFFFFL
 
     fun subscribeLogs(level: Int): ByteArray = ProtoWriter().uint(1, level.toLong()).toByteArray()
 
@@ -233,6 +243,9 @@ object Messages {
     }
 
     private const val API_MINOR = 14L
+    const val SERVICE_ARG_BOOL = 0
+    const val SERVICE_ARG_INT = 1
+    const val SERVICE_ARG_FLOAT = 2
     const val SERVICE_ARG_STRING = 3
     private const val MAX_DECIMALS = 6
 }

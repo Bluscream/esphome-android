@@ -93,8 +93,9 @@ fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand
     EntityGroup("Controls", controls, device, pending, hasAlert) { open = it.key }
     EntityGroup("Sensors", readings, device, pending, hasAlert) { open = it.key }
     EntityGroup("Diagnostic", diagnostic, device, pending, hasAlert) { open = it.key }
-    DeviceLog(device.name)
+    ActionsSection(status, device.name)
     FirmwareUpdate(device, online, otaPassword)
+    DeviceLog(device.name)
     open?.let { key ->
         device.entities[key]?.let { e -> EntitySheet(device, e, online, pending) { open = null } }
     }
@@ -270,13 +271,55 @@ private fun QuickAction(device: KnownDevice, e: EntityInfo, state: EntityState?)
             }
         }
         else -> Text(
-            formatState(e, state),
+            if (state is EntityState.Sensor && isUptime(e)) liveUptime(state) else formatState(e, state),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
     }
 }
+
+/** ESPHome's uptime sensor: seconds, reported only every update_interval (often an hour). */
+internal fun isUptime(e: EntityInfo): Boolean =
+    e.kind == EntityKind.SENSOR && e.unit == "s" && e.objectId.contains("uptime")
+
+/**
+ * The uptime counted on from the last report, ticking every second while shown: the device only sends it every
+ * update_interval, which made it look frozen. Online or not is not checked: a device that went away shows the
+ * last value counted on, which the header's "Offline" already qualifies.
+ */
+@Composable
+private fun liveUptime(state: EntityState.Sensor): String {
+    if (state.missing || state.value.isNaN()) return "—"
+    val received = remember(state) { System.currentTimeMillis() }
+    var now by remember { mutableStateOf(received) }
+    androidx.compose.runtime.LaunchedEffect(state) {
+        while (true) {
+            now = System.currentTimeMillis()
+            kotlinx.coroutines.delay(TICK_MS)
+        }
+    }
+    return formatDuration(state.value.toLong() + (now - received) / MS)
+}
+
+/** "3d 4h 05m", "4h 05m 09s", "5m 09s". */
+internal fun formatDuration(seconds: Long): String {
+    val d = seconds / DAY
+    val h = seconds % DAY / HOUR
+    val m = seconds % HOUR / MINUTE
+    val sec = seconds % MINUTE
+    return when {
+        d > 0 -> String.format(Locale.ROOT, "%dd %dh %02dm", d, h, m)
+        h > 0 -> String.format(Locale.ROOT, "%dh %02dm %02ds", h, m, sec)
+        else -> String.format(Locale.ROOT, "%dm %02ds", m, sec)
+    }
+}
+
+private const val TICK_MS = 1000L
+private const val MS = 1000L
+private const val MINUTE = 60L
+private const val HOUR = 3600L
+private const val DAY = 86_400L
 
 internal fun formatState(e: EntityInfo, state: EntityState?): String = when (state) {
     is EntityState.Sensor -> if (state.missing || state.value.isNaN()) "—" else

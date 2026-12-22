@@ -31,13 +31,33 @@ class EspOta(
     private val port: Int = DEFAULT_PORT,
     private val timeoutMs: Int = TIMEOUT_MS,
 ) {
+    @Volatile private var socket: Socket? = null
+    @Volatile private var cancelled = false
+
     fun upload(firmware: ByteArray, progress: (Float) -> Unit = {}) {
         if (firmware.isEmpty()) throw OtaException("the firmware file is empty")
         val watchdog = Executors.newSingleThreadScheduledExecutor()
         try {
-            connect().use { s -> transfer(s, firmware, progress, WriteWatchdog(s, watchdog)) }
+            connect().use { s ->
+                socket = s
+                if (cancelled) throw OtaLinkException("cancelled")
+                transfer(s, firmware, progress, WriteWatchdog(s, watchdog))
+            }
+        } catch (e: IOException) {
+            throw if (cancelled) OtaLinkException("cancelled by the user") else e
         } finally {
+            socket = null
             watchdog.shutdownNow()
+        }
+    }
+
+    /** Aborts a running [upload] from another thread by closing its socket; it then throws. */
+    fun cancel() {
+        cancelled = true
+        try {
+            socket?.close()
+        } catch (_: IOException) {
+            // Closed either way.
         }
     }
 

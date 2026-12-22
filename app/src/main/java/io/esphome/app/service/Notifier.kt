@@ -26,6 +26,7 @@ class Notifier(private val context: Context) {
             listOf(
                 NotificationChannel(STATUS, "Guard status", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel(LINK, "Connection and hotspot", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(OTA, "Firmware updates", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel(ALERT, "Entity alerts", NotificationManager.IMPORTANCE_HIGH),
                 NotificationChannel(ALARM, "Alarms", NotificationManager.IMPORTANCE_HIGH).apply {
                     setSound(alarmSound, alarmAudio)
@@ -36,7 +37,19 @@ class Notifier(private val context: Context) {
         )
     }
 
-    fun status(text: String): Notification = builder(STATUS, "ESPHome", text).setOngoing(true).build()
+    // Not ongoing: from Android 14 on the user can swipe even the service's own notification away.
+    fun status(text: String): Notification = builder(STATUS, "ESPHome", text).build()
+
+    /**
+     * Firmware upload in progress: the one notification the app keeps up on purpose, so the upload is not mistaken
+     * for idle and killed halfway. [percent] null = finished; then it becomes a normal, dismissible message.
+     */
+    fun ota(device: String, percent: Int?, text: String) {
+        val b = builder(OTA, "Updating $device", text)
+        if (percent != null) b.setOngoing(true).setOnlyAlertOnce(true).setProgress(PERCENT, percent, false) else b.setAutoCancel(true)
+        post(OTA_ID, b.build(), tag = "ota:$device")
+    }
+
 
     fun updateStatus(text: String) = post(STATUS_ID, status(text))
 
@@ -87,7 +100,7 @@ class Notifier(private val context: Context) {
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(openApp())
-            .setAutoCancel(channel != STATUS)
+            .setAutoCancel(channel != STATUS && channel != OTA)
 
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         context,
@@ -112,6 +125,9 @@ class Notifier(private val context: Context) {
         private const val ALARM_ID = 2
         private const val ALERT_ID = 5
         private const val KEY_ID = 6
+        private const val OTA_ID = 7
+        private const val OTA = "ota"
+        private const val PERCENT = 100
         private const val ALERT = "alert"
         private const val LINK_ID = 3
         private const val HOTSPOT_ID = 4

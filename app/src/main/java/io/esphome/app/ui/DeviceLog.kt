@@ -1,17 +1,18 @@
 package io.esphome.app.ui
 
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.sp
-import androidx.compose.material3.OutlinedButton
 import io.esphome.app.logs.LogBook
 
 /**
@@ -20,21 +21,42 @@ import io.esphome.app.logs.LogBook
  */
 @Composable
 fun DeviceLog(name: String) {
-    var open by remember { mutableStateOf(false) }
+    val all by LogBook.lines.collectAsState()
+    val lines = all[name].orEmpty()
     Section("Device log") {
-        TextButton(onClick = { open = !open }) { Text(if (open) "Hide" else "Show") }
-        if (!open) return@Section
-        val all by LogBook.lines.collectAsState()
-        val lines = all[name].orEmpty()
         if (lines.isEmpty()) {
             Text("Nothing logged yet. Connection events and the device's own INFO lines appear here.", style = MaterialTheme.typography.bodySmall)
         } else {
             OutlinedButton(onClick = { LogBook.clear(name) }) { Text("Clear") }
         }
-        lines.asReversed().forEach {
-            Text(it, fontFamily = FontFamily.Monospace, fontSize = LOG_FONT.sp)
-        }
+        lines.asReversed().forEach { LogLine(it) }
     }
 }
 
+/** One log line with only its time shown; tapping the time shows the full date. */
+@Composable
+internal fun LogLine(line: String) {
+    val context = LocalContext.current
+    val (stamp, time, text) = splitLogLine(line)
+    Row {
+        if (time.isNotEmpty()) {
+            Text(
+                "$time ",
+                Modifier.clickable { Toast.makeText(context, stamp, Toast.LENGTH_SHORT).show() },
+                fontFamily = FontFamily.Monospace,
+                fontSize = LOG_FONT.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Text(text, fontFamily = FontFamily.Monospace, fontSize = LOG_FONT.sp)
+    }
+}
+
+/** (full timestamp, time of day, rest) of a [LogBook] line; lines from before the year was logged have no year. */
+internal fun splitLogLine(line: String): Triple<String, String, String> {
+    val m = STAMP.find(line) ?: return Triple("", "", line)
+    return Triple(m.groupValues[1], m.groupValues[2], line.substring(m.range.last + 1))
+}
+
+private val STAMP = Regex("""^((?:\d{4}-)?\d{2}-\d{2} (\d{2}:\d{2}:\d{2})) """)
 private const val LOG_FONT = 10

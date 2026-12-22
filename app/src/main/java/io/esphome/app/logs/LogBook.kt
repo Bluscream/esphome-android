@@ -26,7 +26,7 @@ object LogBook {
     private val _lines = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val lines: StateFlow<Map<String, List<String>>> = _lines.asStateFlow()
 
-    private val clock = SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT)
+    private val clock = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
     private val sinceCompact = HashMap<String, Int>()
     @Volatile private var dir: File? = null
 

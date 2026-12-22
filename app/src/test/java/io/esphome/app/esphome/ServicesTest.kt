@@ -32,7 +32,18 @@ class ServicesTest {
     fun `missing or non-string arguments are refused`() {
         val s = Messages.service(listed())
         assertThrows(IllegalArgumentException::class.java) { Messages.executeService(s, mapOf("ssid" to "x")) }
-        val bad = s.copy(args = listOf(ServiceArg("n", 1)))
-        assertThrows(IllegalArgumentException::class.java) { Messages.executeService(bad, mapOf("n" to "1")) }
+        val list = s.copy(args = listOf(ServiceArg("n", 7)))
+        assertThrows(IllegalArgumentException::class.java) { Messages.executeService(list, mapOf("n" to "a")) }
+        val int = s.copy(args = listOf(ServiceArg("n", 1)))
+        assertThrows(IllegalArgumentException::class.java) { Messages.executeService(int, mapOf("n" to "x")) }
+    }
+
+    @Test
+    fun `bool, signed int and float arguments`() {
+        val s = ServiceInfo(1, "a", listOf(ServiceArg("b", 0), ServiceArg("i", 1), ServiceArg("f", 2)))
+        val args = ProtoFields(Messages.executeService(s, mapOf("b" to "true", "i" to "-3", "f" to "1.5"))).bytesList(2).map(::ProtoFields)
+        assertEquals(true, args[0].bool(1))
+        assertEquals(5L, args[1].uint(5)) // zigzag(-3)
+        assertEquals(1.5f, args[2].float(3))
     }
 }
