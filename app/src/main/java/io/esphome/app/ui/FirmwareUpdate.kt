@@ -15,7 +15,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -73,7 +72,7 @@ fun FirmwareUpdate(device: KnownDevice, host: String?, defaultPassword: String) 
             OutlinedButton(onClick = { pick.launch(arrayOf("application/octet-stream", "*/*")) }) { Text("Choose .bin") }
             if (fileName.isNotBlank()) Text(fileName, style = MaterialTheme.typography.bodySmall)
         }
-        OutlinedSecureTextField(password, Modifier.fillMaxWidth(), label = { Text("OTA password") })
+        SecretField(password, "OTA password", Modifier.fillMaxWidth())
         OutlinedTextField(port, { port = it }, Modifier.fillMaxWidth(), label = { Text("OTA port") }, singleLine = true)
         val uri = file
         val job by OtaJob.state.collectAsState()

@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.ToggleOn
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -119,7 +118,7 @@ private fun KeyPrompt(device: KnownDevice, changing: Boolean, done: () -> Unit) 
     Section(if (changing) "Change this device's API key" else "This device needs its own API key") {
         val why = if (changing) "Enter the new" else "It refused the default key. Enter the"
         Text("$why `api: encryption: key:` from its YAML.", style = MaterialTheme.typography.bodySmall)
-        OutlinedSecureTextField(key, Modifier.fillMaxWidth(), label = { Text("API key (base64)") })
+        SecretField(key, "API key (base64)", Modifier.fillMaxWidth())
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Button(onClick = {
             val entered = key.text.toString().trim()

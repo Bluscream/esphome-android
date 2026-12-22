@@ -11,7 +11,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
@@ -102,10 +101,7 @@ private fun TextPanel(e: EntityInfo, state: EntityState.Generic?, act: (String, 
 private fun LockPanel(e: EntityInfo, act: (String, Map<String, String>) -> Unit) {
     val codeField = rememberTextFieldState()
     if ("code" in e.features) {
-        OutlinedSecureTextField(
-            codeField, Modifier.fillMaxWidth(), label = { Text("Code") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-        )
+        SecretField(codeField, "Code", Modifier.fillMaxWidth(), KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
     }
     val code = codeField.text.toString()
     val args = if (code.isEmpty()) emptyMap() else mapOf("code" to code)

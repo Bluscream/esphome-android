@@ -6,7 +6,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,8 +59,8 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
     var problem by remember { mutableStateOf<String?>(null) }
     Section("Connection") {
         OutlinedTextField(ssid, { ssid = it; saved = false }, Modifier.fillMaxWidth(), label = { Text("Hotspot SSID") }, singleLine = true)
-        OutlinedSecureTextField(password, Modifier.fillMaxWidth(), label = { Text("Hotspot password") })
-        OutlinedSecureTextField(key, Modifier.fillMaxWidth(), label = { Text("Default API encryption key (base64)") })
+        SecretField(password, "Hotspot password", Modifier.fillMaxWidth())
+        SecretField(key, "Default API encryption key (base64)", Modifier.fillMaxWidth())
         Text(
             "Tried on every device first; a device that refuses it asks for its own key on its page.",
             style = MaterialTheme.typography.bodySmall,
@@ -71,18 +70,18 @@ private fun ConnectionSettings(initial: Config, onSave: (Config) -> Unit) {
             label = { Text("Fixed address (optional, host[:port])") }, singleLine = true,
         )
         LabeledSwitch("Keep hotspot running (Shizuku)", keep) { keep = it; saved = false }
-        OutlinedSecureTextField(ota, Modifier.fillMaxWidth(), label = { Text("Default OTA password") })
+        SecretField(ota, "Default OTA password", Modifier.fillMaxWidth())
         OutlinedTextField(
             webUser, { webUser = it; saved = false }, Modifier.fillMaxWidth(),
             label = { Text("Web interface user (optional)") }, singleLine = true,
         )
-        OutlinedSecureTextField(webPassword, Modifier.fillMaxWidth(), label = { Text("Web interface password") })
+        SecretField(webPassword, "Web interface password", Modifier.fillMaxWidth())
         Text(
             "Default `web_server: auth:` login. \"Web interface\" links then open as user:password@device, so the " +
                 "browser logs in by itself. The browser may keep that address in its history.",
             style = MaterialTheme.typography.bodySmall,
         )
-        OutlinedSecureTextField(ap, Modifier.fillMaxWidth(), label = { Text("Device access point password") })
+        SecretField(ap, "Device access point password", Modifier.fillMaxWidth())
         Text(
             "The `wifi: ap: password:` of your devices. When a device is offline and its own access point (named " +
                 "like the device) is in range, the app joins it as a private network, without leaving your Wi-Fi.",
