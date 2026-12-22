@@ -24,13 +24,15 @@ class LogBookTest {
 
         val loaded = LogBook.load(dir)
 
-        assertEquals(setOf("kitchen", "core", "short"), loaded.keys)
+        // The old app channel file is taken over as the app's channel.
+        assertEquals(setOf("kitchen", LogBook.CORE, "short"), loaded.keys)
         assertEquals(400, loaded.getValue("kitchen").size)
         assertEquals("line 1000", loaded.getValue("kitchen").last())
-        assertEquals(1_000, loaded.getValue("core").size)
+        assertEquals(1_000, loaded.getValue(LogBook.CORE).size)
         // On disk too, newest lines kept.
         assertEquals(loaded.getValue("kitchen"), File(dir, "kitchen.log").readLines())
-        assertEquals(loaded.getValue("core"), File(dir, "core.log").readLines())
+        assertEquals(loaded.getValue(LogBook.CORE), File(dir, LogBook.fileName(LogBook.CORE)).readLines())
+        assertEquals(false, File(dir, "core.log").exists())
         assertEquals("line 601", File(dir, "kitchen.log").readLines().first())
         assertEquals(listOf("only"), File(dir, "short.log").readLines())
     }

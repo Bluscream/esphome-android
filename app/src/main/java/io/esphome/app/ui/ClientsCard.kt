@@ -1,5 +1,6 @@
 package io.esphome.app.ui
 
+import io.esphome.app.hotspot.Hotspot.Companion.MIN_WPA2_LEN
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -78,6 +79,5 @@ internal fun wifiQrPayload(ssid: String, password: String): String {
 private fun wifiQrMatrix(ssid: String, password: String): BitMatrix =
     QRCodeWriter().encode(wifiQrPayload(ssid, password), BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0))
 
-private const val MIN_WPA2_LEN = 8
 private const val QR_SIZE = 220
 private const val QUIET_ZONE = 12

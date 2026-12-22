@@ -19,7 +19,12 @@ import java.util.Locale
  * itself logged over the API. Nothing secret may be passed in; callers log names and outcomes, never keys.
  */
 object LogBook {
-    const val CORE = "core"
+    /**
+     * The app's channel. ESPHome node names are hostnames, which cannot start with a hyphen, so no device channel
+     * can share it (a device named "core" shared the old name).
+     */
+    const val CORE = "-app"
+    private const val LEGACY_CORE = "core"
     private const val CORE_LINES = 1_000
     private const val DEVICE_LINES = 400
 
@@ -45,7 +50,14 @@ object LogBook {
      * cap of appends within one process, so without this a process that keeps being restarted before that (the
      * usual case) would let the files grow without bound.
      */
-    internal fun load(d: File): Map<String, List<String>> = d.listFiles { f -> f.name.endsWith(".log") }.orEmpty().associate { f ->
+    internal fun load(d: File): Map<String, List<String>> {
+        // The app's channel from before it had a name of its own; a device named "core" starts afresh.
+        val legacy = File(d, fileName(LEGACY_CORE))
+        if (legacy.exists() && !File(d, fileName(CORE)).exists()) legacy.renameTo(File(d, fileName(CORE)))
+        return loadChannels(d)
+    }
+
+    private fun loadChannels(d: File): Map<String, List<String>> = d.listFiles { f -> f.name.endsWith(".log") }.orEmpty().associate { f ->
         val channel = f.name.removeSuffix(".log")
         val all = readLines(f)
         val kept = all.takeLast(limit(channel))

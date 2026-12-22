@@ -114,11 +114,13 @@ class Hotspot(private val context: Context) {
         emptyList()
     }
 
-    private companion object {
-        const val TAG = "ESPHomeHotspot"
+    companion object {
+        private const val TAG = "ESPHomeHotspot"
+
+        /** WPA2-PSK passphrase length limits. */
         const val MIN_WPA2_LEN = 8
         const val MAX_WPA2_LEN = 63
-        val HOTSPOT_IFACE = Regex("^(ap|swlan|softap|wlan)\\d+$")
+        private val HOTSPOT_IFACE = Regex("^(ap|swlan|softap|wlan)\\d+$")
     }
 }
 

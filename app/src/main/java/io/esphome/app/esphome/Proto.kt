@@ -71,18 +71,7 @@ class ProtoFields(bytes: ByteArray) {
 
     init {
         var pos = 0
-        fun varint(): Long {
-            var result = 0L
-            var shift = 0
-            while (true) {
-                if (pos >= bytes.size) throw ProtocolException("truncated varint")
-                val b = bytes[pos++].toInt() and 0xFF
-                result = result or ((b and 0x7F).toLong() shl shift)
-                if (b and 0x80 == 0) return result
-                shift += 7
-                if (shift > 63) throw ProtocolException("varint too long")
-            }
-        }
+        fun varint(): Long = readVarint(bytes, pos).let { (v, next) -> pos = next; v }
         while (pos < bytes.size) {
             val key = varint()
             val field = (key ushr 3).toInt()
@@ -128,17 +117,9 @@ class ProtoFields(bytes: ByteArray) {
         val out = mutableListOf<Long>()
         var pos = 0
         while (pos < bytes.size) {
-            var result = 0L
-            var shift = 0
-            while (true) {
-                if (pos >= bytes.size) throw ProtocolException("truncated packed varint")
-                val b = bytes[pos++].toInt() and 0xFF
-                result = result or ((b and 0x7F).toLong() shl shift)
-                if (b and 0x80 == 0) break
-                shift += 7
-                if (shift > 63) throw ProtocolException("packed varint too long")
-            }
-            out += result
+            val (v, next) = readVarint(bytes, pos)
+            out += v
+            pos = next
         }
         return out
     }
@@ -149,6 +130,23 @@ class ProtoFields(bytes: ByteArray) {
         return pos + count
     }
 }
+
+/** Reads one varint of [bytes] at [start]; returns its value and the position after it. */
+private fun readVarint(bytes: ByteArray, start: Int): Pair<Long, Int> {
+    var pos = start
+    var result = 0L
+    var shift = 0
+    while (true) {
+        if (pos >= bytes.size) throw ProtocolException("truncated varint")
+        val b = bytes[pos++].toInt() and 0xFF
+        result = result or ((b and 0x7F).toLong() shl shift)
+        if (b and 0x80 == 0) return result to pos
+        shift += 7
+        if (shift > MAX_VARINT_SHIFT) throw ProtocolException("varint too long")
+    }
+}
+
+private const val MAX_VARINT_SHIFT = 63
 
 class ProtocolException(message: String) : java.io.IOException(message)
 

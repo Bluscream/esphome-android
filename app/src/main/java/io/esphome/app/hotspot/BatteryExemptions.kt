@@ -4,7 +4,7 @@ import io.esphome.app.data.AppLog
 
 /**
  * Exempts the app from Android's background limits through Shizuku, so the guard keeps its socket, hotspot
- * and alarms alive with the screen off: Doze whitelist, background-run app-ops, the EXEMPTED standby bucket,
+ * and alarms alive with the screen off: Doze whitelist, background-run app-ops, the ACTIVE standby bucket,
  * no permission auto-revoke and no app hibernation. Re-applied on every service start because OS updates,
  * "clear data" or vendor cleaners can reset them. Vendor managers (Unisoc, MIUI) still need their own UI toggle.
  */

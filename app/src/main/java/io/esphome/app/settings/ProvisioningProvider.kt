@@ -12,13 +12,13 @@ import android.util.Log
 import io.esphome.app.esphome.NoiseInitiator
 import io.esphome.app.esphome.ProtocolException
 import kotlinx.coroutines.runBlocking
+import io.esphome.app.hotspot.Hotspot.Companion.MAX_WPA2_LEN
+import io.esphome.app.hotspot.Hotspot.Companion.MIN_WPA2_LEN
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /** Checks shared by the settings form and ADB provisioning, so neither can store values that cannot work. */
 object SettingsCheck {
-    private const val MIN_WPA2_LEN = 8
-    private const val MAX_WPA2_LEN = 63
 
     /** Returns what is wrong with the values, or null. Blank means "not set" and is always accepted. */
     fun problem(apiKey: String, password: String): String? {

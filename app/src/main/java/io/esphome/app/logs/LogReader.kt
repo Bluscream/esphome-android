@@ -17,7 +17,7 @@ object LogReader {
 
     /** Tags of interest: the app, its devices, Shizuku, tethering, soft AP and Wi-Fi. */
     private val INTERESTING = Regex(
-        // `logcat -v time` lines look like "12-18 19:30:56.777 D/SuitcaseApi(30223): …".
+        // `logcat -v time` lines look like "12-18 19:30:56.777 D/ESPHomeApi(30223): …".
         """ [VDIWEF]/(ESPHome\w*|ESP/[\w-]+|Tethering\w*|SoftApManager[^(]*|WifiService|WifiActiveModeWarden|hostapd|Shizuku\w*)\s*\(""",
     )
 
@@ -39,7 +39,12 @@ object LogReader {
             ShizukuShell.run("logcat -d -v time -t $TAIL").stdout.lines()
         } else {
             val p = ProcessBuilder("logcat", "-d", "-v", "time", "-t", TAIL).redirectErrorStream(true).start()
-            p.inputStream.bufferedReader().readLines().also { p.waitFor(TIMEOUT_S, TimeUnit.SECONDS) }
+            try {
+                p.outputStream.close()
+                p.inputStream.bufferedReader().use { it.readLines() }.also { p.waitFor(TIMEOUT_S, TimeUnit.SECONDS) }
+            } finally {
+                p.destroy()
+            }
         }
         out.filter { INTERESTING.containsMatchIn(it) && (since.isEmpty() || it.take(TIMESTAMP_LEN) > since) }.takeLast(MAX_LINES)
     } catch (e: IOException) {

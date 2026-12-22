@@ -23,7 +23,7 @@ object WifiMove {
     const val VIA_AP = "device access point"
     private const val PORTAL_PORT = 80
     private const val TIMEOUT_MS = 10_000
-    private const val HTTP_OK = 200
+    private val HTTP_SUCCESS = 200..399
 
     /** How [device] can be moved right now, or null when it cannot (offline and not on its access point). */
     fun route(device: String): Route? {
@@ -91,9 +91,12 @@ object WifiMove {
             s.getOutputStream().apply { write(request.toByteArray()); flush() }
             val status = s.getInputStream().bufferedReader().readLine() ?: throw IOException("no answer from $host")
             val code = status.split(' ').getOrNull(1)?.toIntOrNull()
-            if (code != HTTP_OK) throw IOException("the device answered '$status'")
+            if (!portalAccepted(code)) throw IOException("the device answered '$status'")
         }
     }
+
+    /** A saved form is answered with 200, or by some firmware versions with a redirect back to the portal page. */
+    internal fun portalAccepted(code: Int?): Boolean = code != null && code in HTTP_SUCCESS
 
     internal fun portalPath(ssid: String, password: String): String = "/wifisave?ssid=${enc(ssid)}&psk=${enc(password)}"
 

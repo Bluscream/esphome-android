@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -29,7 +33,21 @@ fun DeviceLog(name: String) {
         } else {
             OutlinedButton(onClick = { LogBook.clear(name) }) { Text("Clear") }
         }
-        lines.asReversed().forEach { LogLine(it) }
+        NewestFirst(lines) { LogLine(it) }
+    }
+}
+
+/**
+ * [lines] newest first, [PAGE] at a time behind a "Show more" button. The screens scroll as a whole (a Column with
+ * verticalScroll, where a LazyColumn cannot be nested), so every line shown is composed; a full log would be
+ * thousands of Text nodes.
+ */
+@Composable
+internal fun NewestFirst(lines: List<String>, line: @Composable (String) -> Unit) {
+    var shown by remember { mutableIntStateOf(PAGE) }
+    lines.asReversed().take(shown).forEach { line(it) }
+    if (lines.size > shown) {
+        TextButton(onClick = { shown += PAGE }) { Text("Show more (${lines.size - shown} older)") }
     }
 }
 
@@ -60,3 +78,4 @@ internal fun splitLogLine(line: String): Triple<String, String, String> {
 
 private val STAMP = Regex("""^((?:\d{4}-)?\d{2}-\d{2} (\d{2}:\d{2}:\d{2})) """)
 private const val LOG_FONT = 10
+private const val PAGE = 200

@@ -5,12 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.service.controls.Control
-import android.service.controls.ControlsProviderService
 import android.service.controls.DeviceTypes
-import android.service.controls.actions.BooleanAction
-import android.service.controls.actions.CommandAction
-import android.service.controls.actions.ControlAction
-import android.service.controls.actions.FloatAction
 import android.service.controls.templates.ControlButton
 import android.service.controls.templates.ControlTemplate
 import android.service.controls.templates.RangeTemplate
@@ -21,19 +16,7 @@ import io.esphome.app.data.KnownDevice
 import io.esphome.app.esphome.EntityInfo
 import io.esphome.app.esphome.EntityKind
 import io.esphome.app.esphome.EntityState
-import io.esphome.app.esphome.ExtendedEntities
 import io.esphome.app.ui.MainActivity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
-import java.util.concurrent.Flow
-import java.util.function.Consumer
 
 /** Builds the Device Controls shown for known devices' entities; separate from the service so it can be tested. */
 class ControlFactory(private val context: Context) {

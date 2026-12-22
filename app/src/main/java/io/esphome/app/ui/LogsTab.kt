@@ -32,7 +32,7 @@ fun LogsTab() {
     Section("App log (${core.size})") {
         Text("Kept by the app across restarts: connections, discovery, hotspot, commands. Newest first.", style = MaterialTheme.typography.bodySmall)
         if (core.isNotEmpty()) OutlinedButton(onClick = { LogBook.clear(LogBook.CORE) }) { Text("Clear") }
-        core.asReversed().forEach { LogLine(it) }
+        NewestFirst(core) { LogLine(it) }
     }
     SystemLog()
 }
@@ -57,7 +57,7 @@ private fun SystemLog() {
         }
     }
     Section("System log, newest first (${lines.size})") {
-        lines.asReversed().forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = LOG_FONT.sp) }
+        NewestFirst(lines) { Text(it, fontFamily = FontFamily.Monospace, fontSize = LOG_FONT.sp) }
     }
 }
 

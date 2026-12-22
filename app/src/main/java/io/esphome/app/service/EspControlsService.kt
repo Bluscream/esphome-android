@@ -1,21 +1,13 @@
 package io.esphome.app.service
 
 import io.esphome.app.data.AppLog
-import android.app.PendingIntent
-import android.content.Intent
 import android.service.controls.Control
 import android.service.controls.ControlsProviderService
-import android.service.controls.DeviceTypes
 import android.service.controls.actions.BooleanAction
 import android.service.controls.actions.CommandAction
 import android.service.controls.actions.ControlAction
 import android.service.controls.actions.FloatAction
-import android.service.controls.templates.ControlButton
-import android.service.controls.templates.ControlTemplate
 import android.service.controls.templates.RangeTemplate
-import android.service.controls.templates.StatelessTemplate
-import android.service.controls.templates.ToggleRangeTemplate
-import android.service.controls.templates.ToggleTemplate
 import io.esphome.app.data.Commands
 import io.esphome.app.data.KnownDevice
 import io.esphome.app.data.Repository
@@ -23,7 +15,6 @@ import io.esphome.app.esphome.EntityInfo
 import io.esphome.app.esphome.EntityKind
 import io.esphome.app.esphome.EntityState
 import io.esphome.app.esphome.ExtendedEntities
-import io.esphome.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
