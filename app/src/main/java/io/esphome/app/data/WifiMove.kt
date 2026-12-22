@@ -41,17 +41,23 @@ object WifiMove {
         data class Portal(val host: String) : Route
     }
 
-    /** Sends the new network; returns a message for the user. Never logs the password. */
-    suspend fun move(device: String, ssid: String, password: String, web: Pair<String, String>): String = withContext(Dispatchers.IO) {
+    /** What [move] did: [sent] when the device took the network, and a message for the user. */
+    data class Outcome(val sent: Boolean, val message: String)
+
+    /** Sends the new network. Never logs the password. */
+    suspend fun move(device: String, ssid: String, password: String, web: Pair<String, String>): Outcome = withContext(Dispatchers.IO) {
+        var sent = false
         val outcome = try {
             when (val r = route(device)) {
                 Route.Action -> {
                     val client = live(device) ?: throw IOException("the connection just ended")
                     client.execute(ACTION, mapOf("ssid" to ssid, "password" to password))
+                    sent = true
                     "Sent to $device. It now joins $ssid; it falls back to its own access point if it cannot."
                 }
                 is Route.Portal -> {
                     portal(r.host, ssid, password, web)
+                    sent = true
                     "Saved on $device through its access point. It now joins $ssid."
                 }
                 null -> "Not possible right now: $device is not connected and the phone is not on its access point."
@@ -64,7 +70,7 @@ object WifiMove {
             "Failed: ${e.message}"
         }
         AppLog.i(TAG, "move to '$ssid': $outcome", device = device)
-        outcome
+        Outcome(sent, outcome)
     }
 
     private fun live(device: String): EspHomeClient? =

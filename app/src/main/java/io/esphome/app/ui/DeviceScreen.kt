@@ -71,13 +71,13 @@ import java.util.Locale
 
 /** One device: a compact info header, then its entities as Home-Assistant-style rows with quick actions. */
 @Composable
-fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand>, otaPassword: String = "", web: WebLogin = WebLogin()) {
+fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand>, otaPassword: String = "", web: WebLogin = WebLogin(), hotspot: Pair<String, String>? = null) {
     val online = isOnline(status, device)
     val pending = queue.filter { it.device == device.name }
     val alerts by Repository.alerts.collectAsState()
     var open by remember { mutableStateOf<Int?>(null) }
     var changingKey by remember(device.name) { mutableStateOf(false) }
-    DeviceHeader(device, online, pending.size, web) { changingKey = true }
+    DeviceHeader(device, online, pending.size, web, hotspot) { changingKey = true }
     val needsKey by Repository.needsKey.collectAsState()
     if (device.name in needsKey || changingKey) KeyPrompt(device, changing = device.name !in needsKey) { changingKey = false }
     if (device.entities.isEmpty()) {
@@ -131,14 +131,14 @@ private fun reconnect(device: String) {
 }
 
 @Composable
-private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web: WebLogin, changeKey: () -> Unit) {
+private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web: WebLogin, hotspot: Pair<String, String>?, changeKey: () -> Unit) {
     val context = LocalContext.current
     var details by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf<WifiMove.Route?>(null) }
     val status by GuardState.status.collectAsState()
     val joining by GuardState.joinAp.collectAsState()
     val route = remember(status, online) { WifiMove.route(device.name) }
-    moving?.let { r -> WifiMoveDialog(device.name, r, web) { moving = null } }
+    moving?.let { r -> WifiMoveDialog(device.name, r, web, hotspot) { moving = null } }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
