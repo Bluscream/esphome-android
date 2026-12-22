@@ -243,12 +243,28 @@ class GuardService : Service() {
             if (d.lastIp.isNotBlank()) connect(d.name, Found(d.lastIp, d.foundVia.ifBlank { "last address" }, d.port))
         }
         val rounds = SearchPolicy.Rounds()
+        val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        launch {
+            for (name in GuardState.reconnects) {
+                AppLog.i(TAG, "reconnect asked for", device = name)
+                GuardState.endSession(name)
+                Repository.devices.value[name]?.takeIf { it.lastIp.isNotBlank() }?.let { d ->
+                    connect(name, Found(d.lastIp, d.foundVia.ifBlank { "last address" }, d.port))
+                }
+                rounds.restart()
+                wake.trySend(Unit)
+            }
+        }
+        // The pause between rounds, cut short by a reconnect request.
+        suspend fun pause() {
+            kotlinx.coroutines.withTimeoutOrNull(DISCOVERY_MS) { wake.receive() }
+        }
         while (true) {
             try {
                 val sweep = rounds.next(allOnline())
                 if (sweep == null) {
                     setLink(Link.SEARCHING, summary())
-                    delay(DISCOVERY_MS)
+                    pause()
                     continue
                 }
                 val nets = listOfNotNull(hotspot.current(), hotspot.station())
@@ -271,7 +287,7 @@ class GuardService : Service() {
                 // Discovery leans on NSD and Shizuku, which fail in undocumented ways; the service must outlive them.
                 AppLog.w(TAG, "discovery round failed", e)
             }
-            delay(DISCOVERY_MS)
+            pause()
         }
     }
 

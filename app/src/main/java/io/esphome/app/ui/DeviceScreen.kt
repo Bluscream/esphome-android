@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -176,7 +177,8 @@ private fun DeviceHeader(
                     color = MaterialTheme.colorScheme.tertiary,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Wraps: with the web, Wi-Fi, reconnect and details buttons a phone row overflows ("Detai/ls").
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val host = status.sessionHost(device.name)
                 if (host != null && device.webPort > 0 && device.foundVia != "manual address") {
                     OutlinedButton(onClick = {
@@ -189,6 +191,7 @@ private fun DeviceHeader(
                     }) { Text("Web interface") }
                 }
                 if (route != null) OutlinedButton(onClick = { moving = route }) { Text("Move Wi-Fi…") }
+                TextButton(onClick = { GuardState.reconnects.trySend(device.name) }) { Text("Reconnect") }
                 TextButton(onClick = { details = !details }) { Text(if (details) "Less" else "Details") }
             }
             if (!online && route == null) JoinApButton(device.name, joining, apPasswordSet, status.link == Link.STOPPED)

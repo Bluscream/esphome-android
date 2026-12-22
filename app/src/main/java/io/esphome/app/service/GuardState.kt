@@ -36,6 +36,8 @@ data class Status(
 }
 
 /** Process-wide state shared by the service (writer) and the UI (reader). */
+private const val RECONNECT_BUFFER = 16
+
 object GuardState {
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
@@ -65,6 +67,12 @@ object GuardState {
         closing.remove(name)
         clients[name] = client
     }
+
+    /**
+     * Devices the user asked to reconnect (Device screen): the service ends a live session, tries the last address
+     * at once and runs an eager search round without waiting for the usual pause.
+     */
+    val reconnects = kotlinx.coroutines.channels.Channel<String>(RECONNECT_BUFFER)
 
     /** Ends [name]'s live session on purpose. The service reconnects at once if the device is still known. */
     @Synchronized

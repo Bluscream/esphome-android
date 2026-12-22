@@ -77,6 +77,12 @@ object SearchPolicy {
             idle = 0
             return sweep(round++)
         }
+
+        /** The user asked to reconnect: the next rounds search eagerly again, sweep included. */
+        fun restart() {
+            round = 0
+            idle = 0
+        }
     }
 }
 
