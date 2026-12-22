@@ -13,16 +13,24 @@ object FirmwareCheck {
     }
 
     fun check(firmware: ByteArray, device: String, known: Collection<String>): Verdict {
-        if (contains(firmware, device)) return Verdict.Match
-        val other = known.filter { it != device }.sortedByDescending { it.length }.firstOrNull { contains(firmware, it) }
-        return if (other != null) Verdict.Other(other) else Verdict.Unknown
+        // Longest first, so "esphome-closet" is never taken for a device called "closet".
+        val found = (known + device).distinct().sortedByDescending { it.length }.firstOrNull { contains(firmware, it) }
+        return when (found) {
+            null -> Verdict.Unknown
+            device -> Verdict.Match
+            else -> Verdict.Other(found)
+        }
     }
+
+    private fun isNameChar(b: Byte): Boolean = b.toInt().toChar().let { it.isLetterOrDigit() || it == '-' || it == '_' }
 
     private fun contains(haystack: ByteArray, name: String): Boolean {
         val needle = name.encodeToByteArray() + 0
         if (needle.size == 1) return false
         outer@ for (i in 0..haystack.size - needle.size) {
             for (j in needle.indices) if (haystack[i + j] != needle[j]) continue@outer
+            // A whole C string, not the tail of a longer one ("closet" inside "esphome-closet").
+            if (i > 0 && isNameChar(haystack[i - 1])) continue
             return true
         }
         return false

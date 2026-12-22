@@ -31,6 +31,10 @@ import io.esphome.app.esphome.ServiceInfo
 import io.esphome.app.service.GuardState
 import io.esphome.app.service.Status
 import java.io.IOException
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The device's own actions (`api: actions:` in its YAML), runnable with their arguments. Scripts and automations
@@ -45,11 +49,12 @@ fun ActionsSection(status: Status, device: String) {
     if (shown.isEmpty()) return
     var running by remember { mutableStateOf<ServiceInfo?>(null) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     Text("Actions", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     Card(Modifier.fillMaxWidth()) {
         shown.forEachIndexed { i, s ->
             if (i > 0) HorizontalDivider()
-            Column(Modifier.fillMaxWidth().clickable { if (s.args.isEmpty()) run(context, client, device, s, emptyMap()) else running = s }.padding(16.dp)) {
+            Column(Modifier.fillMaxWidth().clickable { if (s.args.isEmpty()) scope.launch { run(context, client, device, s, emptyMap()) } else running = s }.padding(16.dp)) {
                 Text(s.name, style = MaterialTheme.typography.bodyLarge)
                 Text(
                     if (s.args.isEmpty()) "Tap to run" else s.args.joinToString { "${it.name}: ${typeName(it.type)}" },
@@ -59,7 +64,7 @@ fun ActionsSection(status: Status, device: String) {
             }
         }
     }
-    running?.let { s -> ArgsDialog(s, { running = null }) { values -> if (run(context, client, device, s, values)) running = null } }
+    running?.let { s -> ArgsDialog(s, { running = null }) { values -> scope.launch { if (run(context, client, device, s, values)) running = null } } }
 }
 
 @Composable
@@ -87,9 +92,10 @@ private fun ArgsDialog(s: ServiceInfo, dismiss: () -> Unit, submit: (Map<String,
 }
 
 /** Runs it and says so; false (dialog stays open) when an argument does not fit its type or sending failed. */
-private fun run(context: android.content.Context, client: EspHomeClient, device: String, s: ServiceInfo, values: Map<String, String>): Boolean {
+private suspend fun run(context: android.content.Context, client: EspHomeClient, device: String, s: ServiceInfo, values: Map<String, String>): Boolean {
     val problem = try {
-        client.execute(s.name, values)
+        // Off the main thread: sending is a blocking socket write (NetworkOnMainThreadException otherwise).
+        withContext(Dispatchers.IO) { client.execute(s.name, values) }
         null
     } catch (e: IllegalArgumentException) {
         e.message

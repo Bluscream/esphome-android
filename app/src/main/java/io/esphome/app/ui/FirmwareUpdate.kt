@@ -99,7 +99,7 @@ fun FirmwareUpdate(device: KnownDevice, online: Boolean, defaultPassword: String
                         return@launch
                     }
                     val upload: () -> Unit = { OtaJob.start(context, device.name, device.title, ota) { bytes } }
-                    when (val v = FirmwareCheck.check(bytes, device.name, Repository.devices.value.keys)) {
+                    when (val v = withContext(Dispatchers.IO) { FirmwareCheck.check(bytes, device.name, Repository.devices.value.keys) }) {
                         FirmwareCheck.Verdict.Match -> upload()
                         is FirmwareCheck.Verdict.Other -> mismatch = "This firmware is for ${v.name}, not ${device.name}. " +
                             "Installing it turns this board into ${v.name}." to upload

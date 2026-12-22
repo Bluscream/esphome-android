@@ -20,4 +20,8 @@ class FirmwareCheckTest {
 
     @Test
     fun `nothing recognisable`() = assertEquals(FirmwareCheck.Verdict.Unknown, FirmwareCheck.check(byteArrayOf(1, 2), "esphome-closet", known))
+
+    @Test
+    fun `a short device name is not found inside a longer one`() =
+        assertEquals(FirmwareCheck.Verdict.Unknown, FirmwareCheck.check(image("esphome-closet"), "closet", listOf("closet")))
 }

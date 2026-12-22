@@ -41,6 +41,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -119,7 +120,7 @@ fun AppRoot(settings: AppSettings, onGuardChange: (Boolean) -> Unit) {
                         when {
                             screen.startsWith(DEVICE) -> {
                                 val d = devices[screen.removePrefix(DEVICE)]
-                                if (d == null) screen = OVERVIEW else DeviceScreen(status, d, queue, c.otaPassword, WebLogin(c.webUser, c.webPassword))
+                                if (d == null) screen = OVERVIEW else key(d.name) { DeviceScreen(status, d, queue, c.otaPassword, WebLogin(c.webUser, c.webPassword)) }
                             }
                             screen == SETTINGS -> SettingsTab(c, settings, queue, devices)
                             screen == LOGS -> LogsTab()
