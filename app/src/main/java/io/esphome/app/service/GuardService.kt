@@ -194,7 +194,8 @@ class GuardService : Service() {
                 // One bad round (a Shizuku hiccup, a system API change) must not take the guard down.
                 AppLog.w(TAG, "hotspot check failed", e)
             }
-            delay(HOTSPOT_CHECK_MS)
+            // Each check runs Shizuku shell commands; with the hotspot up and every device online it can wait longer.
+            delay(if (wasUp == true && allOnline()) HOTSPOT_IDLE_CHECK_MS else HOTSPOT_CHECK_MS)
         }
     }
 
@@ -241,9 +242,15 @@ class GuardService : Service() {
         for (d in Repository.devices.value.values) {
             if (d.lastIp.isNotBlank()) connect(d.name, Found(d.lastIp, d.foundVia.ifBlank { "last address" }, d.port))
         }
-        var rounds = 0
+        val rounds = SearchPolicy.Rounds()
         while (true) {
             try {
+                val sweep = rounds.next(allOnline())
+                if (sweep == null) {
+                    setLink(Link.SEARCHING, summary())
+                    delay(DISCOVERY_MS)
+                    continue
+                }
                 val nets = listOfNotNull(hotspot.current(), hotspot.station())
                 val candidates = searchCandidates(GuardState.status.value.clients, Repository.devices.value.values, manual, hotspot.stationGateways())
                 // Devices with a live session are not probed again: the probe's dummy handshake makes the
@@ -255,7 +262,7 @@ class GuardService : Service() {
                 }
                 // The sweep only probes the default port, so only sessions there make a host not worth sweeping.
                 val busyHosts = busy.filter { it.second == EspHomeClient.DEFAULT_PORT }.mapTo(HashSet()) { it.first }
-                finder.discover(nets, candidates.filter { (it.host to it.port) !in busy }, sweep = SearchPolicy.sweep(rounds++), skip = busyHosts, onFound = start)
+                finder.discover(nets, candidates.filter { (it.host to it.port) !in busy }, sweep = sweep, skip = busyHosts, onFound = start)
                 tryGateways(busy, connect)
                 setLink(Link.SEARCHING, summary())
             } catch (e: CancellationException) {
@@ -292,6 +299,12 @@ class GuardService : Service() {
      * Devices worth an attempt elsewhere than where they were found. One that needs its key gets no session, so
      * an attempt would only overwrite the address shown for it with the gateway's.
      */
+    private fun allOnline(): Boolean {
+        val names = reachableNames()
+        val status = GuardState.status.value
+        return names.isNotEmpty() && names.all { status.online(it) }
+    }
+
     private fun reachableNames(): Set<String> = Repository.devices.value.keys - Repository.forgotten.value - Repository.needsKey.value
 
     /**
@@ -524,6 +537,7 @@ class GuardService : Service() {
         private const val MAX_TAG = 23
         private const val ACTION_STOP = "io.esphome.app.STOP"
         private const val HOTSPOT_CHECK_MS = 10_000L
+        private const val HOTSPOT_IDLE_CHECK_MS = 30_000L
         private const val DISCOVERY_MS = 15_000L
         private const val AP_CHECK_MS = 10_000L
         private const val MAX_GATEWAY_TRIES = 3

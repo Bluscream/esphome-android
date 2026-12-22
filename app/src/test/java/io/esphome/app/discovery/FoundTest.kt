@@ -10,6 +10,18 @@ class FoundTest {
         assertEquals(listOf(0, 1, 2, 6, 12, 18), (0..20).filter { SearchPolicy.sweep(it) })
     }
 
+    /** Regression (audit 2): the search ran at full cost with every device online, and its count never restarted. */
+    @Test
+    fun roundsIdleWhileAllOnlineAndStartOverWhenOneDrops() {
+        val r = SearchPolicy.Rounds()
+        assertEquals(listOf(true, true, true, false), List(4) { r.next(allOnline = false) })
+        val idle = List(16) { r.next(allOnline = true) }
+        assertEquals(listOf(7, 15), idle.indices.filter { idle[it] != null })
+        assertEquals(false, idle[7])
+        // A device dropped: eager again from the start.
+        assertEquals(listOf(true, true, true), List(3) { r.next(allOnline = false) })
+    }
+
     @Test
     fun blankMeansDiscover() {
         assertNull(Found.manual("  "))

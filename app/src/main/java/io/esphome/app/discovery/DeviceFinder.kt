@@ -53,8 +53,31 @@ object SearchPolicy {
     private const val EAGER_ROUNDS = 3
     private const val SWEEP_EVERY = 6
 
-    /** Whether search round [round] (0-based, counted since the device was last connected) sweeps the subnets. */
+    /** While every device is online, only every this many rounds looks for new ones (mDNS and candidates). */
+    private const val IDLE_EVERY = 8
+
+    /** Whether search round [round] (0-based, counted since a device was last seen going offline) sweeps the subnets. */
     fun sweep(round: Int): Boolean = round < EAGER_ROUNDS || round % SWEEP_EVERY == 0
+
+    /**
+     * Counts the guard's discovery rounds. While every known device is online there is nothing to find but new
+     * devices, so most rounds are skipped (no multicast lock, no probes, no sweep). Once one is offline the count
+     * starts over, so the search for it is eager again.
+     */
+    class Rounds {
+        private var round = 0
+        private var idle = 0
+
+        /** The next round: null to skip it, else whether it sweeps the subnets. */
+        fun next(allOnline: Boolean): Boolean? {
+            if (allOnline) {
+                round = 0
+                return if (idle++ % IDLE_EVERY == IDLE_EVERY - 1) false else null
+            }
+            idle = 0
+            return sweep(round++)
+        }
+    }
 }
 
 /** Finds ESPHome devices: known addresses, mDNS, then a scan of the given /24 networks for port 6053. */
@@ -117,9 +140,23 @@ class DeviceFinder(private val context: Context) {
             lock.release()
         }
         suspend fun one(n: String) = withTimeoutOrNull(MDNS_TIMEOUT_MS) { resolve(n) }?.let { n to it }
-        // Before Android 14 NsdManager refuses a second resolve while one runs (FAILURE_ALREADY_ACTIVE).
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return names.mapNotNull { one(it) }.toMap()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return resolveInTurn(names)
         return coroutineScope { names.map { n -> async { one(n) } }.awaitAll() }.filterNotNull().toMap()
+    }
+
+    /**
+     * Before Android 14 NsdManager refuses a second resolve while one runs (FAILURE_ALREADY_ACTIVE), and a resolve
+     * cannot be stopped (stopServiceResolution is API 34). After one times out it may still be running, so the rest
+     * of this round is left for the next one instead of failing against it.
+     */
+    private suspend fun resolveInTurn(names: Set<String>): Map<String, String> {
+        val resolved = HashMap<String, String>()
+        for (n in names) {
+            // "" marks a resolve that ended (failed) in time; null, one that timed out and may still run.
+            val ip = withTimeoutOrNull(MDNS_TIMEOUT_MS) { resolve(n).orEmpty() } ?: break
+            if (ip.isNotEmpty()) resolved[n] = ip
+        }
+        return resolved
     }
 
     /** Every address of a /24 around [net] that answers as an ESPHome device: name → IP. */
