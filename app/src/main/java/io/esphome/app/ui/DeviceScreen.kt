@@ -1,5 +1,18 @@
 package io.esphome.app.ui
 
+import androidx.compose.ui.draw.scale
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -96,13 +109,31 @@ fun DeviceScreen(
         }
         return
     }
-    val all = device.entities.values.sortedBy { it.name.lowercase() }
+    // Restart, safe mode, shutdown, factory reset live in the header's menu (with a confirmation), not in the list.
+    val all = device.entities.values.filterNot { isDangerous(it) }.sortedBy { it.name.lowercase() }
     val (diagnostic, normal) = all.partition { it.diagnostic }
     val (controls, readings) = normal.partition { it.kind in CONTROL_KINDS }
     val hasAlert = { e: EntityInfo -> alerts.any { it.device == device.name && it.objectId == e.objectId } }
-    EntityGroup("Controls", controls, device, pending, hasAlert) { open = it.key }
-    EntityGroup("Sensors", readings, device, pending, hasAlert) { open = it.key }
-    EntityGroup("Diagnostic", diagnostic, device, pending, hasAlert) { open = it.key }
+    val group = @Composable { title: String, list: List<EntityInfo> ->
+        EntityGroup(title, list, device, pending, hasAlert) { open = it.key }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= TWO_COLUMNS_DP.dp) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    group("Controls", controls)
+                    group("Diagnostic", diagnostic)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { group("Sensors", readings) }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                group("Controls", controls)
+                group("Sensors", readings)
+                group("Diagnostic", diagnostic)
+            }
+        }
+    }
     ActionsSection(status, device.name)
     FirmwareUpdate(device, status.sessionHost(device.name), otaPassword)
     DeviceLog(device.name)
@@ -157,42 +188,58 @@ private fun DeviceHeader(
     val joining by GuardState.joinAp.collectAsState()
     val route = remember(status, online) { WifiMove.route(device.name) }
     moving?.let { r -> WifiMoveDialog(device.name, r, web, hotspot) { moving = null } }
+    var menu by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<EntityInfo?>(null) }
+    val host = status.sessionHost(device.name)
+    val system = device.entities.values.filter { isDangerous(it) }.sortedBy { it.name }
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OnlineDot(online)
                 Spacer(Modifier.width(8.dp))
-                Text(if (online) "Online" else "Offline · last seen ${ago(device.lastSeen)}", fontWeight = FontWeight.Medium)
-            }
-            Text(
-                listOf(device.lastIp, device.model, device.version).filter { it.isNotBlank() }.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (!online) {
-                Text(
-                    "Showing the last known state. Changes are queued and applied when it is back" +
-                        if (queued > 0) " ($queued queued)." else ".",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-            // Wraps: with the web, Wi-Fi, reconnect and details buttons a phone row overflows ("Detai/ls").
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val host = status.sessionHost(device.name)
+                Column(Modifier.weight(1f)) {
+                    Text(if (online) "Online" else "Offline · ${ago(device.lastSeen)}", fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(
+                        listOf(device.lastIp, device.model, device.version).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (host != null && device.webPort > 0 && device.foundVia != "manual address") {
-                    OutlinedButton(onClick = {
-                        val url = web.url(host, device.webPort)
+                    IconButton(onClick = {
                         try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                            context.startActivity(Intent(Intent.ACTION_VIEW, web.url(host, device.webPort).toUri()))
                         } catch (_: android.content.ActivityNotFoundException) {
                             Toast.makeText(context, "No browser installed", Toast.LENGTH_SHORT).show()
                         }
-                    }) { Text("Web interface") }
+                    }) { Icon(Icons.Filled.Language, "Web interface") }
                 }
-                if (route != null) OutlinedButton(onClick = { moving = route }) { Text("Move Wi-Fi…") }
-                TextButton(onClick = { GuardState.reconnects.trySend(device.name) }) { Text("Reconnect") }
-                TextButton(onClick = { details = !details }) { Text(if (details) "Less" else "Details") }
+                if (route != null) IconButton(onClick = { moving = route }) { Icon(Icons.Filled.Wifi, "Move Wi-Fi") }
+                IconButton(onClick = { GuardState.reconnects.trySend(device.name) }) { Icon(Icons.Filled.Refresh, "Reconnect") }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text(if (details) "Hide details" else "Details") }, onClick = {
+                            details = !details
+                            menu = false
+                        })
+                        system.forEach { b ->
+                            DropdownMenuItem(enabled = online, text = { Text(b.name) }, onClick = {
+                                confirm = b
+                                menu = false
+                            })
+                        }
+                    }
+                }
+            }
+            if (!online) {
+                Text(
+                    "Last known state. Changes are queued for when it is back" + if (queued > 0) " ($queued queued)." else ".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
             }
             if (!online && route == null) JoinApButton(device.name, joining, apPasswordSet, status.link == Link.STOPPED)
             if (details) {
@@ -221,6 +268,20 @@ private fun DeviceHeader(
                 }) { Text("Forget this device") }
             }
         }
+    }
+    confirm?.let { b ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("${b.name}?") },
+            text = { Text("${device.title} will ${if ("factory_reset" in b.objectId) "erase its saved settings and restart" else "be unavailable for a moment"}.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    Commands.pressNow(device.name, b.objectId)
+                    confirm = null
+                }) { Text(b.name) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -273,13 +334,13 @@ private fun EntityGroup(
 @Composable
 private fun EntityRow(device: KnownDevice, e: EntityInfo, state: EntityState?, queued: Boolean, alert: Boolean, onOpen: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().heightIn(min = ROW_DP.dp).clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(iconFor(e), contentDescription = null, tint = tintFor(state))
-        Spacer(Modifier.width(16.dp))
+        Icon(iconFor(e), contentDescription = null, Modifier.size(ICON_DP.dp), tint = tintFor(state))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(e.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = listOfNotNull("queued".takeIf { queued }, "alert".takeIf { alert }).joinToString(" · ")
             if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
         }
@@ -293,18 +354,18 @@ private fun EntityRow(device: KnownDevice, e: EntityInfo, state: EntityState?, q
 @Composable
 private fun QuickAction(device: KnownDevice, e: EntityInfo, state: EntityState?) {
     when (e.kind) {
-        EntityKind.SWITCH -> Switch(
+        EntityKind.SWITCH -> SmallSwitch(
             checked = (state as? EntityState.Switch)?.on == true,
             onCheckedChange = { Commands.setSwitch(device.name, e.objectId, it) },
         )
-        EntityKind.LIGHT -> Switch(
+        EntityKind.LIGHT -> SmallSwitch(
             checked = (state as? EntityState.Light)?.on == true,
             onCheckedChange = { Commands.setLight(device.name, e.objectId, on = it) },
         )
         EntityKind.BUTTON -> if (!isDangerous(e)) {
-            TextButton(onClick = { Commands.press(device.name, e.objectId) }) { Text("Press") }
+            TextButton(onClick = { Commands.press(device.name, e.objectId) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Press") }
         }
-        EntityKind.FAN, EntityKind.SIREN -> Switch(
+        EntityKind.FAN, EntityKind.SIREN -> SmallSwitch(
             checked = (state as? EntityState.Generic)?.get("on") == "true",
             onCheckedChange = { Commands.action(device.name, e.objectId, if (it) "turn_on" else "turn_off") },
         )
@@ -322,6 +383,11 @@ private fun QuickAction(device: KnownDevice, e: EntityInfo, state: EntityState?)
         )
     }
 }
+
+/** A switch at row height: the full-size one makes every row of the dense list twice as tall. */
+@Composable
+private fun SmallSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) =
+    Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = Modifier.scale(SWITCH_SCALE))
 
 /** ESPHome's uptime sensor: seconds, reported only every update_interval (often an hour). */
 internal fun isUptime(e: EntityInfo): Boolean =
@@ -413,6 +479,10 @@ private fun tintFor(state: EntityState?) = when {
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
+private const val TWO_COLUMNS_DP = 600
+private const val ROW_DP = 40
+private const val ICON_DP = 20
+private const val SWITCH_SCALE = 0.75f
 private val CONTROL_KINDS = EntityKind.entries.toSet() - setOf(EntityKind.SENSOR, EntityKind.BINARY_SENSOR, EntityKind.TEXT_SENSOR, EntityKind.EVENT)
 private val DANGEROUS = listOf("restart", "shutdown", "factory_reset", "safe_mode")
 private const val PERCENT = 100
