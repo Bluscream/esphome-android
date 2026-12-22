@@ -187,7 +187,18 @@ private fun AlertEditor(device: KnownDevice, e: EntityInfo) {
             switches.forEach { s -> FilterChip(selected = onlyWhile == s.objectId, onClick = { onlyWhile = s.objectId }, label = { Text(s.name) }) }
         }
     }
-    LabeledSwitch("Ring as an alarm (insistent, bypasses Do Not Disturb)", alarm) { alarm = it }
+    LabeledSwitch("Ring as an alarm (insistent)", alarm) { alarm = it }
+    if (alarm) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        Text(
+            "Do Not Disturb lets alarms through only if it allows alarms. To ring in any mode, allow this app's " +
+                "Alarms to override Do Not Disturb.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        TextButton(onClick = { context.startActivity(io.esphome.app.service.Notifier.alarmSettings(context)) }) {
+            Text("Alarm notification settings")
+        }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = {
             Repository.setAlert(

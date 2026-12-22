@@ -56,12 +56,13 @@ object ShizukuShell {
      *
      * Never throws: failures come back as exit code -1 with the reason in stderr, because callers run in the
      * guard service's loops and an escaped exception would kill the service. The command is never logged: it
-     * can carry the hotspot password.
+     * can carry the hotspot password. [stdin] is written to the shell's standard input and closed: a secret passed
+     * that way stays off the `sh -c` command line.
      */
-    fun run(command: String, timeoutSeconds: Long = TIMEOUT_S): ShellResult {
+    fun run(command: String, timeoutSeconds: Long = TIMEOUT_S, stdin: String? = null): ShellResult {
         if (status() != ShizukuStatus.READY) return ShellResult(-1, "", "Shizuku is not ready")
         return try {
-            execute(command, timeoutSeconds)
+            execute(command, timeoutSeconds, stdin)
         } catch (e: ReflectiveOperationException) {
             AppLog.w(TAG, "cannot start a Shizuku process", e)
             ShellResult(-1, "", (e.cause ?: e).message ?: e.javaClass.simpleName)
@@ -74,7 +75,7 @@ object ShizukuShell {
         }
     }
 
-    private fun execute(command: String, timeoutSeconds: Long): ShellResult {
+    private fun execute(command: String, timeoutSeconds: Long, stdin: String?): ShellResult {
         val method = Shizuku::class.java.getDeclaredMethod(
             "newProcess",
             Array<String>::class.java,
@@ -100,12 +101,15 @@ object ShizukuShell {
             start()
         }
         return try {
-            val out = process.inputStream.bufferedReader().readText()
-            val err = process.errorStream.bufferedReader().readText()
+            process.outputStream.bufferedWriter().use { w -> if (stdin != null) w.write(stdin + "\n") }
+            val out = process.inputStream.bufferedReader().use { it.readText() }
+            val err = process.errorStream.bufferedReader().use { it.readText() }
             val code = process.waitFor()
             ShellResult(code, out.trim(), err.trim())
         } finally {
             watchdog.interrupt()
+            // Releases the remote process and its binder; a no-op once it has exited.
+            process.destroy()
         }
     }
 

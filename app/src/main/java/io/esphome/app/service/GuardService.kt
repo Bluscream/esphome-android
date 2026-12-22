@@ -301,10 +301,19 @@ class GuardService : Service() {
     private suspend fun watchDeviceAps(config: Config, connect: (String, Found) -> Unit) {
         if (config.apPassword.isBlank()) return
         var turn = 0
+        var asked: String? = null
+        var askedAt = 0L
         try {
             while (true) {
                 val status = GuardState.status.value
                 val names = reachableNames()
+                val request = GuardState.joinAp.value
+                if (request != asked) {
+                    asked = request
+                    askedAt = System.currentTimeMillis()
+                }
+                // Given up after a while, or the request (and the screen's button) would wait forever.
+                if (request != null && System.currentTimeMillis() - askedAt > GuardState.JOIN_AP_MS) GuardState.joinAp.compareAndSet(request, null)
                 val wanted = GuardState.joinAp.value?.takeIf { it in names && !status.online(it) }
                 val held = apWatcher.requested?.let { ssid -> names.firstOrNull { ApWatcher.ssidFor(it) == ssid } }
                 val gateway = apWatcher.gateway

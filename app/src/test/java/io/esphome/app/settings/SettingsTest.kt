@@ -1,6 +1,9 @@
 package io.esphome.app.settings
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -32,7 +35,7 @@ class SettingsTest {
     fun endingTheTimedHotspotLeavesOtherSettingsAlone() {
         val dir = java.nio.file.Files.createTempDirectory("settings").toFile()
         try {
-            val settings = AppSettings(PreferenceDataStoreFactory.create { java.io.File(dir, "test.preferences_pb") })
+            val settings = AppSettings(PreferenceDataStoreFactory.create { java.io.File(dir, "test.preferences_pb") }, FakeSealer)
             val stored = config.copy(logsTab = true, serviceEnabled = false, hotspotUntil = 1_000, otaPassword = "ota", manualAddress = "10.0.0.5:6054")
             runBlocking {
                 settings.save(stored)
@@ -42,6 +45,56 @@ class SettingsTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    /** Regression (audit 7): saving the web or OTA login restarted every device session. */
+    @Test
+    fun screenOnlyLoginsDoNotChangeTheGuardConfig() {
+        assertEquals(config.forGuard(), config.copy(otaPassword = "o", webUser = "u", webPassword = "w").forGuard())
+        assertNotEquals(config.forGuard(), config.copy(apPassword = "ap-secret").forGuard())
+        assertNotEquals(config.forGuard(), config.copy(password = "other horse").forGuard())
+    }
+
+    /** Regression (audit 6): secrets were stored in plain text; old plain values are sealed on first read. */
+    @Test
+    fun secretsAreSealedAndPlainOnesMigrated() {
+        val dir = java.nio.file.Files.createTempDirectory("settings").toFile()
+        try {
+            val store = PreferenceDataStoreFactory.create { java.io.File(dir, "test.preferences_pb") }
+            runBlocking {
+                // What an older version left behind.
+                store.edit {
+                    // Build.MODEL (the default SSID) is null on the JVM.
+                    it[stringPreferencesKey("ssid")] = "blu-phone"
+                    it[stringPreferencesKey("api_key")] = key
+                    it[stringPreferencesKey("password")] = "correct horse"
+                    it[stringPreferencesKey("web_password")] = "web-secret"
+                }
+                val settings = AppSettings(store, FakeSealer)
+                val read = settings.current()
+                assertEquals(key, read.apiKey)
+                assertEquals("correct horse", read.password)
+                assertEquals("web-secret", read.webPassword)
+                val raw = store.data.first { stringPreferencesKey("api_key") !in it }
+                assertNull(raw[stringPreferencesKey("password")])
+                assertNull(raw[stringPreferencesKey("web_password")])
+                assertEquals(FakeSealer.seal(key), raw[stringPreferencesKey("api_key_sealed")])
+                assertEquals(key, settings.current().apiKey)
+
+                settings.save(read.copy(otaPassword = "ota-secret"))
+                val saved = store.data.first()
+                assertTrue(saved.asMap().values.none { it == "ota-secret" || it == key })
+                assertEquals("ota-secret", settings.current().otaPassword)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /** Reversible and obviously not plain text; the Keystore is not available on the JVM. */
+    private object FakeSealer : Sealer {
+        override fun seal(plain: String) = "sealed:" + plain.reversed()
+        override fun open(sealed: String) = sealed.removePrefix("sealed:").reversed()
     }
 
     @Test

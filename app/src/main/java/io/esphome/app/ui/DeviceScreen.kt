@@ -67,18 +67,27 @@ import io.esphome.app.esphome.EntityInfo
 import io.esphome.app.esphome.EntityKind
 import io.esphome.app.esphome.EntityState
 import io.esphome.app.service.GuardState
+import io.esphome.app.service.Link
 import io.esphome.app.service.Status
 import java.util.Locale
 
 /** One device: a compact info header, then its entities as Home-Assistant-style rows with quick actions. */
 @Composable
-fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand>, otaPassword: String = "", web: WebLogin = WebLogin(), hotspot: Pair<String, String>? = null) {
+fun DeviceScreen(
+    status: Status,
+    device: KnownDevice,
+    queue: List<PendingCommand>,
+    otaPassword: String = "",
+    web: WebLogin = WebLogin(),
+    hotspot: Pair<String, String>? = null,
+    apPasswordSet: Boolean = false,
+) {
     val online = isOnline(status, device)
     val pending = queue.filter { it.device == device.name }
     val alerts by Repository.alerts.collectAsState()
     var open by remember { mutableStateOf<Int?>(null) }
     var changingKey by remember(device.name) { mutableStateOf(false) }
-    DeviceHeader(device, online, pending.size, web, hotspot) { changingKey = true }
+    DeviceHeader(device, online, pending.size, web, hotspot, apPasswordSet) { changingKey = true }
     val needsKey by Repository.needsKey.collectAsState()
     if (device.name in needsKey || changingKey) KeyPrompt(device, changing = device.name !in needsKey) { changingKey = false }
     if (device.entities.isEmpty()) {
@@ -132,7 +141,15 @@ private fun reconnect(device: String) {
 }
 
 @Composable
-private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web: WebLogin, hotspot: Pair<String, String>?, changeKey: () -> Unit) {
+private fun DeviceHeader(
+    device: KnownDevice,
+    online: Boolean,
+    queued: Int,
+    web: WebLogin,
+    hotspot: Pair<String, String>?,
+    apPasswordSet: Boolean,
+    changeKey: () -> Unit,
+) {
     val context = LocalContext.current
     var details by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf<WifiMove.Route?>(null) }
@@ -175,12 +192,7 @@ private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web:
                 if (route != null) OutlinedButton(onClick = { moving = route }) { Text("Move Wi-Fi…") }
                 TextButton(onClick = { details = !details }) { Text(if (details) "Less" else "Details") }
             }
-            if (!online && route == null) {
-                // Android asks once to allow it; after that the app joins it by itself whenever the device is offline.
-                TextButton(enabled = joining != device.name, onClick = { GuardState.joinAp.value = device.name }) {
-                    Text(if (joining == device.name) "Looking for its access point…" else "Join its access point")
-                }
-            }
+            if (!online && route == null) JoinApButton(device.name, joining, apPasswordSet, status.link == Link.STOPPED)
             if (details) {
                 InfoRow("ESPHome name", device.name)
                 InfoRow("MAC", device.mac.ifBlank { "—" })
@@ -207,6 +219,33 @@ private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web:
                 }) { Text("Forget this device") }
             }
         }
+    }
+}
+
+/**
+ * Asks the service to join the device's fallback access point. Android asks once to allow it; after that the app
+ * joins it by itself whenever the device is offline. The request is given up after [GuardState.JOIN_AP_MS] (the service
+ * clears it sooner once joined or not found), so the button never stays disabled.
+ */
+@Composable
+private fun JoinApButton(name: String, joining: String?, apPasswordSet: Boolean, stopped: Boolean) {
+    val why = when {
+        !apPasswordSet -> "To join its access point, set the devices' access point password in Settings."
+        stopped -> "To join its access point, start the background service."
+        else -> null
+    }
+    if (why != null) {
+        Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    androidx.compose.runtime.LaunchedEffect(joining) {
+        if (joining == name) {
+            kotlinx.coroutines.delay(GuardState.JOIN_AP_MS)
+            GuardState.joinAp.compareAndSet(name, null)
+        }
+    }
+    TextButton(enabled = joining != name, onClick = { GuardState.joinAp.value = name }) {
+        Text(if (joining == name) "Looking for its access point…" else "Join its access point")
     }
 }
 

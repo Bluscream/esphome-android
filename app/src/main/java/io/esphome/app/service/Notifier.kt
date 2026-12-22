@@ -28,10 +28,11 @@ class Notifier(private val context: Context) {
                 NotificationChannel(LINK, "Connection and hotspot", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(OTA, "Firmware updates", NotificationManager.IMPORTANCE_LOW),
                 NotificationChannel(ALERT, "Entity alerts", NotificationManager.IMPORTANCE_HIGH),
+                // No setBypassDnd: Android ignores it from apps. Alarm usage and category let Do Not Disturb pass
+                // it when it allows alarms; overriding it fully is the user's channel setting (alarmSettings).
                 NotificationChannel(ALARM, "Alarms", NotificationManager.IMPORTANCE_HIGH).apply {
                     setSound(alarmSound, alarmAudio)
                     enableVibration(true)
-                    setBypassDnd(true)
                 },
             ),
         )
@@ -55,14 +56,16 @@ class Notifier(private val context: Context) {
 
     /** Posts an entity alert: alarms ring insistently on the alarm channel, others are a normal heads-up. */
     fun alert(event: AlertEvent) {
+        val entity = "${event.rule.device}/${event.rule.objectId}"
         if (event.rule.alarm) {
-            alarm(event.text)
+            alarm(event.text, entity)
         } else {
-            post(ALERT_ID, builder(ALERT, event.rule.device, event.text).build(), tag = "alert:${event.rule.device}/${event.rule.objectId}")
+            post(ALERT_ID, builder(ALERT, event.rule.device, event.text).build(), tag = "alert:$entity")
         }
     }
 
-    fun alarm(reason: String) = post(
+    /** One alarm per entity ([entity] = "device/objectId"): a second one must not silently replace the first. */
+    private fun alarm(reason: String, entity: String) = post(
         ALARM_ID,
         builder(ALARM, "Alarm!", reason)
             .setCategory(Notification.CATEGORY_ALARM)
@@ -70,6 +73,7 @@ class Notifier(private val context: Context) {
             .build()
             // Keeps ringing until the notification is seen: a single chime in a pocket is easy to miss.
             .apply { flags = flags or Notification.FLAG_INSISTENT },
+        tag = "alarm:$entity",
     )
 
     /**
@@ -134,6 +138,11 @@ class Notifier(private val context: Context) {
         private const val STATUS = "status"
         private const val LINK = "link"
         private const val ALARM = "alarm"
+
+        /** The alarm channel's system settings, where the user can let it override Do Not Disturb. */
+        fun alarmSettings(context: Context): Intent = Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+            .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, ALARM)
 
         /** Whether an alarm would actually reach the user: notifications allowed and the alarm channel not muted. */
         fun alarmsEnabled(context: Context): Boolean {

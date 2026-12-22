@@ -120,7 +120,7 @@ fun AppRoot(settings: AppSettings, onGuardChange: (Boolean) -> Unit) {
                         when {
                             screen.startsWith(DEVICE) -> {
                                 val d = devices[screen.removePrefix(DEVICE)]
-                                if (d == null) screen = OVERVIEW else key(d.name) { DeviceScreen(status, d, queue, c.otaPassword, WebLogin(c.webUser, c.webPassword), (c.ssid to c.password).takeIf { c.ssid.isNotBlank() }) }
+                                if (d == null) screen = OVERVIEW else key(d.name) { DeviceScreen(status, d, queue, c.otaPassword, WebLogin(c.webUser, c.webPassword), (c.ssid to c.password).takeIf { c.ssid.isNotBlank() }, c.apPassword.isNotBlank()) }
                             }
                             screen == SETTINGS -> SettingsTab(c, settings, queue, devices)
                             screen == LOGS -> LogsTab()

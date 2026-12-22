@@ -12,7 +12,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Encrypts small secrets (per-device API keys) with an AES-GCM key that lives in the Android Keystore and never
+ * Encrypts small secrets (per-device API keys, the passwords in the settings) with an AES-GCM key that lives in the Android Keystore and never
  * leaves it, so the file on disk (and any backup of it) holds only ciphertext. Format: base64(iv) ":" base64(data).
  */
 object SecretBox {

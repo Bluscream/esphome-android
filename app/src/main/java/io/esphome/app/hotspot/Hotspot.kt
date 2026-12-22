@@ -46,8 +46,9 @@ class Hotspot(private val context: Context) {
         }
         val tetherError = tethering { ShizukuTethering.start(ssid, password) }
         if (tetherError == null) return HotspotResult(true, "Hotspot started (tethering)")
-        val q = ShizukuShell::quote
-        val r = ShizukuShell.run("cmd wifi start-softap ${q(ssid)} wpa2 ${q(password)} -b 2")
+        // The password comes in on stdin rather than in the `sh -c` text. `cmd wifi start-softap` has no stdin
+        // option, so it is still an argument of that short-lived `cmd` process (visible only to shell and root).
+        val r = ShizukuShell.run("IFS= read -r p; cmd wifi start-softap ${ShizukuShell.quote(ssid)} wpa2 \"\$p\" -b 2", stdin = password)
         return if (r.ok) {
             HotspotResult(true, "Hotspot started (local only, no internet sharing)")
         } else {

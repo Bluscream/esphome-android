@@ -46,6 +46,9 @@ object GuardState {
      */
     val joinAp = MutableStateFlow<String?>(null)
 
+    /** How long a [joinAp] request stays open before it is given up. */
+    const val JOIN_AP_MS = 60_000L
+
     /** Live sessions by device name, for sending commands from the UI. */
     val clients: MutableMap<String, EspHomeClient> = java.util.concurrent.ConcurrentHashMap()
 
