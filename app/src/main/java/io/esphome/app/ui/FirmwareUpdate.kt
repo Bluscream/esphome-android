@@ -39,14 +39,17 @@ import io.esphome.app.esphome.EspOta
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
-/** "Update firmware": pick a compiled `.bin` (ESPHome's firmware.bin / *.ota.bin) and upload it over native OTA. */
+/**
+ * "Update firmware": pick a compiled `.bin` (ESPHome's firmware.bin / *.ota.bin) and upload it over native OTA to
+ * [host], the address of the device's live session (null when offline).
+ */
 @Composable
-fun FirmwareUpdate(device: KnownDevice, online: Boolean, defaultPassword: String) {
+fun FirmwareUpdate(device: KnownDevice, host: String?, defaultPassword: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var file by remember { mutableStateOf<Uri?>(null) }
     var fileName by remember { mutableStateOf("") }
-    var port by remember(device.model) { mutableStateOf(defaultPort(device.model).toString()) }
+    var port by remember(device.model) { mutableStateOf((lastPorts[device.name] ?: defaultPort(device.model)).toString()) }
     val password = rememberTextFieldState(defaultPassword)
     var result by remember { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -61,7 +64,7 @@ fun FirmwareUpdate(device: KnownDevice, online: Boolean, defaultPassword: String
     }
     Section("Update firmware") {
         val running = OtaJob.state.collectAsState().value?.takeIf { it.device == device.name }
-        if ((!online || device.lastIp.isBlank()) && running == null) {
+        if (host == null && running == null) {
             Text("The device must be online to update it.", style = MaterialTheme.typography.bodySmall)
             return@Section
         }
@@ -80,14 +83,18 @@ fun FirmwareUpdate(device: KnownDevice, online: Boolean, defaultPassword: String
         Button(
             enabled = uri != null && job?.running != true,
             onClick = {
-                if (uri == null) return@Button
+                if (uri == null || host == null) {
+                    result = "The device must be online to update it."
+                    return@Button
+                }
                 val target = port.trim().toIntOrNull()?.takeIf { it in 1..MAX_PORT }
                 if (target == null) {
                     result = "The OTA port must be a number from 1 to $MAX_PORT."
                     return@Button
                 }
                 result = null
-                val ota = EspOta(device.lastIp, password.text.toString().ifBlank { null }, target)
+                lastPorts[device.name] = target
+                val ota = EspOta(host, password.text.toString().ifBlank { null }, target)
                 scope.launch {
                     val bytes = try {
                         withContext(Dispatchers.IO) { readFirmware(context, uri) }
@@ -167,9 +174,24 @@ private fun readFirmware(context: Context, uri: Uri): ByteArray {
     }
 }
 
-/** ESPHome's default OTA ports: 3232 on ESP32 boards, 8266 elsewhere (ESP8266 and most others). */
-internal fun defaultPort(model: String): Int =
-    if (model.contains("esp32", ignoreCase = true)) EspOta.DEFAULT_PORT_ESP32 else EspOta.DEFAULT_PORT_ESP8266
+/** The OTA port last used per device in this process, so a corrected guess sticks for the next upload. */
+private val lastPorts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+/**
+ * ESPHome's default OTA ports: 3232 on ESP32 boards, 8266 elsewhere (ESP8266 and most others). The model is the
+ * PlatformIO board name; many ESP32 boards do not say "esp32" in it.
+ */
+internal fun defaultPort(model: String): Int {
+    val m = model.lowercase()
+    return if ("esp32" in m || ESP32_BOARDS.any { m.startsWith(it) }) EspOta.DEFAULT_PORT_ESP32 else EspOta.DEFAULT_PORT_ESP8266
+}
+
+/** Board name prefixes of common ESP32-family boards without "esp32" in the name. */
+private val ESP32_BOARDS = listOf(
+    "lolin_s2", "lolin_s3", "lolin_c3", "lolin32", "lolin_d32", "m5stack", "m5stick", "ttgo", "heltec", "nodemcu-32",
+    "featheresp", "adafruit_feather_s", "adafruit_qtpy_esp", "seeed_xiao_esp", "wt32", "wemos_d1_mini32", "az-delivery-devkit",
+    "upesy_wroom", "dfrobot_beetle_esp", "um_tinys", "um_feathers", "denky", "airm2m_core_esp",
+)
 
 private const val MAX_PORT = 65535
 private const val MIB = 1024 * 1024

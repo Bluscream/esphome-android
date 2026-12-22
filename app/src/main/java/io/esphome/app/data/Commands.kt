@@ -3,6 +3,7 @@ package io.esphome.app.data
 import io.esphome.app.esphome.EspHomeClient
 import io.esphome.app.esphome.Rgb
 import io.esphome.app.service.GuardState
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,9 +18,15 @@ import java.io.IOException
 object Commands {
     private const val TAG = "ESPHomeCmd"
 
-    // One at a time, in the order given: on the shared pool two quick changes to one entity (on, then off; the
-    // steps of a dragged slider) could reach the device the other way round and leave it in the earlier state.
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // One lane per device, each one at a time in the order given: on the shared pool two quick changes to one
+    // entity (on, then off; the steps of a dragged slider) could reach the device the other way round and leave it
+    // in the earlier state. Per device, so one device with a stalled socket does not hold up the others.
+    private val lanes = java.util.concurrent.ConcurrentHashMap<String, CoroutineDispatcher>()
+
+    internal fun lane(device: String): CoroutineDispatcher = lanes.getOrPut(device) { Dispatchers.IO.limitedParallelism(1) }
+    private val flushLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     fun setSwitch(device: String, objectId: String, on: Boolean) =
         submit(PendingCommand.SetSwitch(device, objectId, on, System.currentTimeMillis()))
@@ -36,7 +43,7 @@ object Commands {
     /** Sends a press only if the device is live; never queued (used for restart, shutdown, factory reset). */
     fun pressNow(device: String, objectId: String) {
         val client = liveClient(device) ?: return
-        scope.launch { send(client, PendingCommand.Press(device, objectId, System.currentTimeMillis())) }
+        scope.launch(lane(device)) { send(client, PendingCommand.Press(device, objectId, System.currentTimeMillis())) }
     }
 
     private fun submit(cmd: PendingCommand) {
@@ -45,20 +52,20 @@ object Commands {
             Repository.enqueue(cmd)
             // The device may have come up in between, after its session already flushed the queue; without this
             // the command would sit there until the next reconnect.
-            liveClient(cmd.device)?.let { live -> scope.launch { flush(cmd.device, live) } }
+            liveClient(cmd.device)?.let { live -> scope.launch(lane(cmd.device)) { flush(cmd.device, live) } }
             return
         }
-        scope.launch {
+        scope.launch(lane(cmd.device)) {
             if (!send(client, cmd)) Repository.enqueue(cmd)
         }
     }
 
     /**
      * Applies every queued command for [device] over [client]; failed ones stay queued. Returns how many went out.
-     * Synchronized so two flushes cannot both send the same queued command.
+     * Locked per device so two flushes cannot both send the same queued command, while a stalled device does not
+     * hold up the flush of another.
      */
-    @Synchronized
-    fun flush(device: String, client: EspHomeClient): Int {
+    fun flush(device: String, client: EspHomeClient): Int = synchronized(flushLocks.getOrPut(device) { Any() }) {
         val pending = QueueLogic.forDevice(Repository.queue.value, device)
         var sent = 0
         for (cmd in pending) {
@@ -70,7 +77,7 @@ object Commands {
             }
         }
         if (pending.isNotEmpty()) AppLog.i(TAG, "flushed $sent/${pending.size} queued commands to $device")
-        return sent
+        sent
     }
 
     private fun liveClient(device: String): EspHomeClient? {

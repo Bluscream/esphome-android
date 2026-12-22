@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -94,7 +95,7 @@ fun DeviceScreen(status: Status, device: KnownDevice, queue: List<PendingCommand
     EntityGroup("Sensors", readings, device, pending, hasAlert) { open = it.key }
     EntityGroup("Diagnostic", diagnostic, device, pending, hasAlert) { open = it.key }
     ActionsSection(status, device.name)
-    FirmwareUpdate(device, online, otaPassword)
+    FirmwareUpdate(device, status.sessionHost(device.name), otaPassword)
     DeviceLog(device.name)
     open?.let { key ->
         device.entities[key]?.let { e -> EntitySheet(device, e, online, pending) { open = null } }
@@ -160,9 +161,10 @@ private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web:
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (online && device.webPort > 0 && device.lastIp.isNotBlank() && device.foundVia != "manual address") {
+                val host = status.sessionHost(device.name)
+                if (host != null && device.webPort > 0 && device.foundVia != "manual address") {
                     OutlinedButton(onClick = {
-                        val url = web.url(device.lastIp, device.webPort)
+                        val url = web.url(host, device.webPort)
                         try {
                             context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
                         } catch (_: android.content.ActivityNotFoundException) {
@@ -198,9 +200,10 @@ private fun DeviceHeader(device: KnownDevice, online: Boolean, queued: Int, web:
                     }
                 }
                 TextButton(onClick = {
-                    // End the live session first, or its next update would write the device straight back.
-                    GuardState.forget(device.name)
+                    // Marked forgotten first: the session ended next must not be restarted, and its last updates
+                    // must not write the device back (Repository checks the mark).
                     Repository.forget(device.name)
+                    GuardState.forget(device.name)
                 }) { Text("Forget this device") }
             }
         }
@@ -271,7 +274,7 @@ private fun QuickAction(device: KnownDevice, e: EntityInfo, state: EntityState?)
             }
         }
         else -> Text(
-            if (state is EntityState.Sensor && isUptime(e)) liveUptime(state) else formatState(e, state),
+            if (state is EntityState.Sensor && isUptime(e)) liveUptime(device.name, e.key, state) else formatState(e, state),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -284,23 +287,27 @@ internal fun isUptime(e: EntityInfo): Boolean =
     e.kind == EntityKind.SENSOR && e.unit == "s" && e.objectId.contains("uptime")
 
 /**
- * The uptime counted on from the last report, ticking every second while shown: the device only sends it every
- * update_interval, which made it look frozen. Online or not is not checked: a device that went away shows the
- * last value counted on, which the header's "Offline" already qualifies.
+ * The uptime counted on from when the last report arrived, ticking every second while shown: the device only
+ * sends it every update_interval, which made it look frozen. Online or not is not checked: a device that went away
+ * shows the last value counted on, which the header's "Offline" already qualifies. A value only read from storage
+ * (not received in this process) has no arrival time and is shown as it is.
  */
 @Composable
-internal fun liveUptime(state: EntityState.Sensor): String {
+internal fun liveUptime(device: String, key: Int, state: EntityState.Sensor): String {
     if (state.missing || state.value.isNaN()) return "—"
-    val received = remember(state) { System.currentTimeMillis() }
-    var now by remember { mutableStateOf(received) }
-    androidx.compose.runtime.LaunchedEffect(state) {
+    val received = Repository.receivedAt(device, key) ?: return formatDuration(state.value.toLong())
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
             now = System.currentTimeMillis()
             kotlinx.coroutines.delay(TICK_MS)
         }
     }
-    return formatDuration(state.value.toLong() + (now - received) / MS)
+    return formatDuration(uptimeAt(state.value, received, now))
 }
+
+/** Uptime seconds now, from a reported [value] that arrived at [receivedAt] (both clocks in millis). */
+internal fun uptimeAt(value: Float, receivedAt: Long, now: Long): Long = value.toLong() + (now - receivedAt).coerceAtLeast(0) / MS
 
 /** "3d 4h 05m", "4h 05m 09s", "5m 09s". */
 internal fun formatDuration(seconds: Long): String {

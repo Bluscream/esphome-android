@@ -29,6 +29,9 @@ data class Status(
     val devices: Map<String, DeviceLink> = emptyMap(),
 ) {
     fun online(name: String): Boolean = devices[name]?.link == Link.CONNECTED
+
+    /** The address of [name]'s live, authenticated session; null when it has none. */
+    fun sessionHost(name: String): String? = devices[name]?.takeIf { it.link == Link.CONNECTED }?.host?.takeIf { it.isNotBlank() }
     val onlineCount: Int get() = devices.values.count { it.link == Link.CONNECTED }
 }
 

@@ -14,14 +14,13 @@ import java.io.IOException
 
 /**
  * Process-wide device registry and command queue, persisted as small JSON files in the app's private storage.
- * Writes are synchronous and tiny; the registry's state map is rewritten at most every [STATE_SAVE_MS].
+ * Writes are synchronous and tiny; state-only changes rewrite the registry at most every [STATE_SAVE_MS].
  */
 object Repository {
     private const val TAG = "ESPHomeRepo"
     private const val MAX_UNREADABLE = 3
-    private const val STATE_SAVE_MS = 5_000L
-    private const val SEEN_SAVE_MS = 60_000L
-
+    private const val STATE_SAVE_MS = 60_000L
+    
     private val _devices = MutableStateFlow<Map<String, KnownDevice>>(emptyMap())
     private val _queue = MutableStateFlow<List<PendingCommand>>(emptyList())
     val devices: StateFlow<Map<String, KnownDevice>> = _devices.asStateFlow()
@@ -110,21 +109,40 @@ object Repository {
 
     fun sessionStates(name: String, states: Map<Int, EntityState>) {
         if (name in _forgotten.value) return
+        val before = _devices.value[name]?.states.orEmpty()
+        val at = now()
+        for ((k, v) in states) if (before[k] != v || receivedAt["$name/$k"] == null) receivedAt["$name/$k"] = at
         upsert(name) { it.copy(states = it.states + states, lastSeen = now()) }
+        // State only: the file is rewritten at most once a minute, and at the session's end (flushState).
         if (now() - lastStateSave >= STATE_SAVE_MS) saveDevices()
     }
 
-    /** A hotspot probe found an ESPHome device. */
+    /**
+     * When each state (by "device/key") last arrived from a live session in this process; not persisted. Counting
+     * on from it (the uptime display) must not start at the time the screen was drawn.
+     */
+    private val receivedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** When [key]'s state of [device] last changed in a live session; null if not received since the app started. */
+    fun receivedAt(device: String, key: Int): Long? = receivedAt["$device/$key"]
+
+    /**
+     * A hotspot probe or mDNS found an ESPHome device. Those answers are unauthenticated: while a Noise session runs
+     * the session's address is the one proven to be the device, so a sighting elsewhere does not replace it (OTA and
+     * the web link would otherwise go to whoever answered with the name).
+     */
     fun seen(name: String, ip: String, mac: String, via: String, port: Int = EspHomeClient.DEFAULT_PORT) {
         if (name in _forgotten.value) return
+        val connected = io.esphome.app.service.GuardState.status.value.online(name)
         var changed = false
         upsert(name) { old ->
-            val new = old.copy(lastIp = ip, mac = mac.ifBlank { old.mac }, lastSeen = now(), foundVia = old.foundVia.ifBlank { via }, port = port)
+            val new = if (connected) old.copy(lastSeen = now()) else
+                old.copy(lastIp = ip, mac = mac.ifBlank { old.mac }, lastSeen = now(), foundVia = old.foundVia.ifBlank { via }, port = port)
             changed = new != old.copy(lastSeen = new.lastSeen)
             new
         }
         // Called on every hotspot check; a bare "still there" is not worth a flash write each time.
-        if (changed || now() - lastStateSave >= SEEN_SAVE_MS) saveDevices()
+        if (changed || now() - lastStateSave >= STATE_SAVE_MS) saveDevices()
     }
 
     /** Drops everything stored about a device: registry entry, its API key, alert rules and queued changes. */
@@ -134,6 +152,7 @@ object Repository {
         saveForgotten()
         io.esphome.app.logs.LogBook.clear(name)
         _devices.update { it - name }
+        receivedAt.keys.removeIf { it.startsWith("$name/") }
         saveDevices()
         _keys.update { it - name }
         _needsKey.update { it - name }

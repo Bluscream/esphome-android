@@ -9,6 +9,7 @@ import io.esphome.app.service.DeviceLink
 import io.esphome.app.service.GuardState
 import io.esphome.app.service.Link
 import io.esphome.app.service.Status
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -95,6 +96,29 @@ class CommandsTest {
             assertEquals(sent, received.toList())
             client.close()
             session.join(JOIN_MS)
+        }
+    }
+
+    /** Regression (audit 8): one lane for all devices let a stalled device hold up commands to every other one. */
+    @Test
+    fun aStalledDeviceDoesNotBlockAnother() {
+        val release = CountDownLatch(1)
+        val otherRan = CountDownLatch(1)
+        val order = Collections.synchronizedList(mutableListOf<Int>())
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        try {
+            scope.launch(Commands.lane("stalled-a")) { release.await() }
+            scope.launch(Commands.lane("other-b")) { otherRan.countDown() }
+            assertTrue("device b waited for device a", otherRan.await(WAIT_S, TimeUnit.SECONDS))
+            // Still in order within one device.
+            repeat(COUNT) { i -> scope.launch(Commands.lane("ordered-c")) { order += i } }
+            val done = CountDownLatch(1)
+            scope.launch(Commands.lane("ordered-c")) { done.countDown() }
+            assertTrue(done.await(WAIT_S, TimeUnit.SECONDS))
+            assertEquals(List(COUNT) { it }, order.toList())
+        } finally {
+            release.countDown()
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
     }
 

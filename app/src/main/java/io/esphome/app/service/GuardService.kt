@@ -344,7 +344,9 @@ class GuardService : Service() {
             // A session the app ended on purpose (new key) starts again straight away; a forgotten device does not.
             do {
                 val again = runDevice(config, name, found)
-            } while (again && name in Repository.devices.value)
+            } while (again && name in Repository.devices.value && name !in Repository.forgotten.value)
+            // Its alert memory goes with it; a device found again later starts fresh.
+            if (name in Repository.forgotten.value) alertEngines.remove(name)
         } catch (e: CancellationException) {
             markDisconnected(name, found)
             throw e
