@@ -45,6 +45,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- Firmware uploads: foreground while one runs, also when the guard service is off. -->
+        <service
+            android:name=".service.OtaService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <!-- Android Device Controls (quick settings / power menu panel). -->
         <service
             android:name=".service.EspControlsService"

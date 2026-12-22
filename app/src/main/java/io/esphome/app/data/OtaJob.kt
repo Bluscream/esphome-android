@@ -14,7 +14,8 @@ import java.io.IOException
 
 /**
  * The firmware upload, owned by the process instead of the screen: leaving the device page or the app does not
- * abort it. Shows its progress as a notification that stays until it ends. One upload at a time.
+ * abort it, and [io.esphome.app.service.OtaService] keeps the process in the foreground meanwhile. Shows its
+ * progress as a notification that stays until it ends. One upload at a time.
  */
 object OtaJob {
     private const val TAG = "ESPHomeOta"
@@ -38,6 +39,8 @@ object OtaJob {
         current = ota
         _state.value = State(device)
         notifier.ota(title, 0, "Starting…")
+        // Foreground for the upload's length: the guard service may be off, and a cached process can be killed.
+        io.esphome.app.service.OtaService.start(context.applicationContext, title)
         scope.launch {
             var shown = -1
             val result = try {

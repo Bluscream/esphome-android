@@ -155,4 +155,29 @@ class EspOtaTest {
         val e = runCatching { EspOta("127.0.0.1", null, port, timeoutMs = 500).upload(byteArrayOf(1)) }.exceptionOrNull()
         assertTrue("got $e", e is OtaLinkException && "3 attempts" in e.message.orEmpty())
     }
+
+    /** Regression (audit 4): a cancel while connecting waited out every retry before it took effect. */
+    @Test
+    fun cancelDuringConnectRetriesStopsAtOnce() {
+        val port = ServerSocket(0).use { it.localPort }
+        val ota = EspOta("127.0.0.1", null, port, timeoutMs = 500)
+        var e: Throwable? = null
+        val started = System.nanoTime()
+        val upload = thread { e = runCatching { ota.upload(byteArrayOf(1)) }.exceptionOrNull() }
+        Thread.sleep(CANCEL_AFTER_MS)
+        ota.cancel()
+        upload.join(JOIN_MS)
+        val tookMs = (System.nanoTime() - started) / NANOS_PER_MS
+        assertTrue("upload still running", !upload.isAlive)
+        // Two retry delays alone take 4 s.
+        assertTrue("took $tookMs ms", tookMs < CANCEL_AFTER_MS + QUICK_MS)
+        assertTrue("got $e", e is OtaLinkException && "cancelled" in e?.message.orEmpty())
+    }
+
+    private companion object {
+        const val CANCEL_AFTER_MS = 300L
+        const val QUICK_MS = 1_000L
+        const val JOIN_MS = 10_000L
+        const val NANOS_PER_MS = 1_000_000L
+    }
 }

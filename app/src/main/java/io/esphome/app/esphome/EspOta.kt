@@ -34,13 +34,14 @@ class EspOta(
     @Volatile private var socket: Socket? = null
     @Volatile private var cancelled = false
 
+    /** Wakes a connect retry that is waiting out its delay, so a cancel takes effect at once. */
+    private val cancelSignal = java.util.concurrent.CountDownLatch(1)
+
     fun upload(firmware: ByteArray, progress: (Float) -> Unit = {}) {
         if (firmware.isEmpty()) throw OtaException("the firmware file is empty")
         val watchdog = Executors.newSingleThreadScheduledExecutor()
         try {
             connect().use { s ->
-                socket = s
-                if (cancelled) throw OtaLinkException("cancelled")
                 transfer(s, firmware, progress, WriteWatchdog(s, watchdog))
             }
         } catch (e: IOException) {
@@ -54,6 +55,7 @@ class EspOta(
     /** Aborts a running [upload] from another thread by closing its socket; it then throws. */
     fun cancel() {
         cancelled = true
+        cancelSignal.countDown()
         try {
             socket?.close()
         } catch (_: IOException) {
@@ -63,13 +65,20 @@ class EspOta(
 
     /**
      * Connects, retrying a few times: a device that just rebooted or roamed often refuses the first attempts. Only
-     * the connect is retried; once bytes were sent, a failure ends the upload (the device may be mid-update).
+     * the connect is retried; once bytes were sent, a failure ends the upload (the device may be mid-update). Each
+     * socket is published before it connects, so [cancel] can close one that is still connecting.
      */
     private fun connect(): Socket {
         var last: IOException? = null
         repeat(CONNECT_ATTEMPTS) { attempt ->
-            if (attempt > 0) Thread.sleep(RETRY_DELAY_MS)
+            if (attempt > 0) cancelSignal.await(RETRY_DELAY_MS, TimeUnit.MILLISECONDS)
             val s = Socket()
+            socket = s
+            // After publishing: a cancel that came before sees this check, one after it closes the socket.
+            if (cancelled) {
+                s.close()
+                throw OtaLinkException("cancelled")
+            }
             try {
                 SocketRouting.prepare(s, host)
                 s.connect(InetSocketAddress(host, port), timeoutMs)

@@ -45,10 +45,13 @@ class Notifier(private val context: Context) {
      * Firmware upload in progress: the one notification the app keeps up on purpose, so the upload is not mistaken
      * for idle and killed halfway. [percent] null = finished; then it becomes a normal, dismissible message.
      */
-    fun ota(device: String, percent: Int?, text: String) {
+    fun ota(device: String, percent: Int?, text: String) = post(OTA_ID, otaNotification(device, percent, text))
+
+    /** Untagged: one upload runs at a time, and [OtaService] shows the same notification as its foreground one. */
+    fun otaNotification(device: String, percent: Int?, text: String): Notification {
         val b = builder(OTA, "Updating $device", text)
         if (percent != null) b.setOngoing(true).setOnlyAlertOnce(true).setProgress(PERCENT, percent, false) else b.setAutoCancel(true)
-        post(OTA_ID, b.build(), tag = "ota:$device")
+        return b.build()
     }
 
 
@@ -129,7 +132,7 @@ class Notifier(private val context: Context) {
         private const val ALARM_ID = 2
         private const val ALERT_ID = 5
         private const val KEY_ID = 6
-        private const val OTA_ID = 7
+        const val OTA_ID = 7
         private const val OTA = "ota"
         private const val PERCENT = 100
         private const val ALERT = "alert"
