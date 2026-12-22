@@ -176,8 +176,17 @@ internal object WifiTracker {
                 val a = la.address as? Inet4Address ?: return@any false
                 IpParsing.sameSubnet(a.address, ip, la.prefixLength)
             }
-        }?.key
+        }?.key ?: if (IpParsing.isPrivate(ip)) routedWifi() else null
     }
+
+    /**
+     * A private address in no Wi-Fi subnet is usually another subnet of the same home (IoT and main LAN behind
+     * one router): reach it through the Wi-Fi's router, not mobile data, which can never get there. Only a
+     * Wi-Fi with a default route qualifies; device access points the app requested are local-only and left out.
+     */
+    private fun routedWifi(): Network? = links.entries.firstOrNull { (n, lp) ->
+        n !in localOnly && lp.routes.any { it.isDefaultRoute && it.gateway is Inet4Address }
+    }?.key
 
     /**
      * IPv4 gateways of Wi-Fi client networks without internet: on an ESPHome fallback access point that is the

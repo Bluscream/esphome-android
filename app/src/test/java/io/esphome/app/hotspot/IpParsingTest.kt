@@ -50,4 +50,11 @@ class IpParsingTest {
         assertEquals(null, IpParsing.ipv4("esphome.local"))
         assertEquals(null, IpParsing.ipv4("1.2.3.256"))
     }
+
+    @Test
+    fun privateRanges() {
+        fun p(h: String) = IpParsing.isPrivate(IpParsing.ipv4(h)!!)
+        org.junit.Assert.assertTrue(p("192.168.2.128") && p("10.1.2.3") && p("172.16.0.1") && p("172.31.255.1"))
+        org.junit.Assert.assertFalse(p("172.32.0.1") || p("8.8.8.8") || p("100.100.1.56"))
+    }
 }

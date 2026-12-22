@@ -42,6 +42,13 @@ object IpParsing {
     }
 
     /** Whether [a] and [b] (4-byte IPv4) share the first [prefix] bits. */
+    /** RFC 1918 private IPv4: 10/8, 172.16/12, 192.168/16. */
+    fun isPrivate(ip: ByteArray): Boolean {
+        val a = ip[0].toInt() and 0xFF
+        val b = ip[1].toInt() and 0xFF
+        return a == 10 || a == 172 && b in 16..31 || a == 192 && b == 168
+    }
+
     fun sameSubnet(a: ByteArray, b: ByteArray, prefix: Int): Boolean {
         if (a.size != 4 || b.size != 4 || prefix !in 0..32) return false
         val mask = if (prefix == 0) 0 else -1 shl (32 - prefix)
